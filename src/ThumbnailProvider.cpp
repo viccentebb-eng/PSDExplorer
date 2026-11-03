@@ -2,6 +2,7 @@
 #include "ComStreamAdapter.h"
 #include "WicUtil.h"
 #include <vector>
+#include <algorithm>
 #include <string>
 
 ThumbnailProvider::ThumbnailProvider() { DllAddRef(); }
@@ -46,19 +47,31 @@ HRESULT ThumbnailProvider::GetThumbnail(UINT cx, HBITMAP* phbmp, WTS_ALPHATYPE* 
     uint32_t jw=0,jh=0;
     std::string detail;
     auto st = psdx::ExtractEmbeddedJpeg(adapter, jpeg, jw, jh, &detail);
-    if (st == psdx::DecodeStatus::Ok && !jpeg.empty()) {
-        HRESULT hr = DecodeJpegToHBitmap(jpeg, cx, phbmp);
-        if (SUCCEEDED(hr)) {
+    const bool haveJpeg = (st == psdx::DecodeStatus::Ok && !jpeg.empty());
+
+    // Photoshop's embedded preview is tiny (usually <= 160 px). Using it for a larger
+    // request makes Explorer stretch it, which is what looked low-resolution. Only use
+    // it when it is at least as large as the requested size; otherwise decode the
+    // full-resolution composite and keep the embedded JPEG as a fallback.
+    if (haveJpeg && std::max(jw, jh) >= cx) {
+        if (SUCCEEDED(DecodeJpegToHBitmap(jpeg, cx, phbmp))) {
             *pdwAlpha = WTSAT_RGB;
             return S_OK;
         }
     }
 
-    if (!adapter.seek(0)) return E_FAIL;
-    psdx::ImageBGRA image;
-    st = psdx::DecodeCompositeThumbnail(adapter, cx, image, &detail);
-    if (st != psdx::DecodeStatus::Ok) return E_FAIL;
-    HRESULT hr = ImageToHBitmap(image, phbmp);
-    if (SUCCEEDED(hr)) *pdwAlpha = image.hasAlpha ? WTSAT_ARGB : WTSAT_RGB;
-    return hr;
+    if (adapter.seek(0)) {
+        psdx::ImageBGRA image;
+        if (psdx::DecodeCompositeThumbnail(adapter, cx, image, &detail) == psdx::DecodeStatus::Ok &&
+            SUCCEEDED(ImageToHBitmap(image, phbmp))) {
+            *pdwAlpha = image.hasAlpha ? WTSAT_ARGB : WTSAT_RGB;
+            return S_OK;
+        }
+    }
+
+    if (haveJpeg && SUCCEEDED(DecodeJpegToHBitmap(jpeg, cx, phbmp))) {
+        *pdwAlpha = WTSAT_RGB;
+        return S_OK;
+    }
+    return E_FAIL;
 }

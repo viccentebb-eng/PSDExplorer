@@ -360,46 +360,68 @@ DecodeStatus DecodeCompositeThumbnail(ByteStream& stream, uint32_t maxEdge,
         return true;
     };
 
+    const uint16_t needed = static_cast<uint16_t>(baseChannels + (out.hasAlpha ? 1 : 0));
+    auto convert = [&](size_t sp, uint8_t& r, uint8_t& g, uint8_t& b, uint8_t& a) {
+        a = 255;
+        if (h.colorMode == 1) {
+            r = g = b = sampleTo8(&channelRows[0][sp], h.depth);
+            if (out.hasAlpha) a = sampleTo8(&channelRows[1][sp], h.depth);
+        } else if (h.colorMode == 3) {
+            r = sampleTo8(&channelRows[0][sp], h.depth);
+            g = sampleTo8(&channelRows[1][sp], h.depth);
+            b = sampleTo8(&channelRows[2][sp], h.depth);
+            if (out.hasAlpha) a = sampleTo8(&channelRows[3][sp], h.depth);
+        } else { // CMYK: practical thumbnail conversion, not color-managed proofing.
+            uint8_t c = sampleTo8(&channelRows[0][sp], h.depth);
+            uint8_t m = sampleTo8(&channelRows[1][sp], h.depth);
+            uint8_t yv = sampleTo8(&channelRows[2][sp], h.depth);
+            uint8_t k = sampleTo8(&channelRows[3][sp], h.depth);
+            // PSD composite CMYK samples are stored inverted (255 = no ink).
+            r = mul255(c, k);
+            g = mul255(m, k);
+            b = mul255(yv, k);
+            if (out.hasAlpha) a = sampleTo8(&channelRows[4][sp], h.depth);
+        }
+    };
+
+    // Area-average downsampling: each destination pixel averages up to
+    // kTaps x kTaps evenly spaced source samples inside its footprint. This avoids the
+    // aliasing of nearest-neighbour sampling while keeping I/O bounded on huge PSBs.
+    constexpr uint32_t kTaps = 4;
+    std::vector<uint32_t> acc(size_t(dstW) * 4), cnt(dstW);
     for (uint32_t dy = 0; dy < dstH; ++dy) {
-        uint32_t sy = std::min(srcH - 1, static_cast<uint32_t>((uint64_t(dy) * srcH) / dstH));
-        uint16_t needed = static_cast<uint16_t>(baseChannels + (out.hasAlpha ? 1 : 0));
-        for (uint16_t c = 0; c < needed; ++c) {
-            if (!readChannelRow(c, sy, channelRows[c])) {
-                if (detail) *detail = "No se pudo leer/descomprimir una fila composite";
-                return DecodeStatus::IoError;
+        std::fill(acc.begin(), acc.end(), 0u);
+        std::fill(cnt.begin(), cnt.end(), 0u);
+        uint32_t sy0 = static_cast<uint32_t>((uint64_t(dy) * srcH) / dstH);
+        uint32_t sy1 = std::max(sy0 + 1, static_cast<uint32_t>((uint64_t(dy + 1) * srcH) / dstH));
+        uint32_t nY = std::min(sy1 - sy0, kTaps);
+        for (uint32_t ky = 0; ky < nY; ++ky) {
+            uint32_t sy = std::min(srcH - 1, sy0 + (ky * (sy1 - sy0)) / nY);
+            for (uint16_t c = 0; c < needed; ++c) {
+                if (!readChannelRow(c, sy, channelRows[c])) {
+                    if (detail) *detail = "No se pudo leer/descomprimir una fila composite";
+                    return DecodeStatus::IoError;
+                }
+            }
+            for (uint32_t dx = 0; dx < dstW; ++dx) {
+                uint32_t sx0 = static_cast<uint32_t>((uint64_t(dx) * srcW) / dstW);
+                uint32_t sx1 = std::max(sx0 + 1, static_cast<uint32_t>((uint64_t(dx + 1) * srcW) / dstW));
+                uint32_t nX = std::min(sx1 - sx0, kTaps);
+                for (uint32_t kx = 0; kx < nX; ++kx) {
+                    uint32_t sx = std::min(srcW - 1, sx0 + (kx * (sx1 - sx0)) / nX);
+                    uint8_t r, g, b, a;
+                    convert(static_cast<size_t>(sx) * bytesPerSample, r, g, b, a);
+                    uint32_t* p = &acc[size_t(dx) * 4];
+                    p[0] += b; p[1] += g; p[2] += r; p[3] += a;
+                    ++cnt[dx];
+                }
             }
         }
         for (uint32_t dx = 0; dx < dstW; ++dx) {
-            uint32_t sx = std::min(srcW - 1, static_cast<uint32_t>((uint64_t(dx) * srcW) / dstW));
-            size_t sp = static_cast<size_t>(sx) * bytesPerSample;
-            uint8_t r=0,g=0,b=0,a=255;
-            if (h.colorMode == 1) {
-                r = g = b = sampleTo8(&channelRows[0][sp], h.depth);
-                if (out.hasAlpha) a = sampleTo8(&channelRows[1][sp], h.depth);
-            } else if (h.colorMode == 3) {
-                r = sampleTo8(&channelRows[0][sp], h.depth);
-                g = sampleTo8(&channelRows[1][sp], h.depth);
-                b = sampleTo8(&channelRows[2][sp], h.depth);
-                if (out.hasAlpha) a = sampleTo8(&channelRows[3][sp], h.depth);
-            } else { // CMYK: practical thumbnail conversion, not color-managed proofing.
-                uint8_t c = sampleTo8(&channelRows[0][sp], h.depth);
-                uint8_t m = sampleTo8(&channelRows[1][sp], h.depth);
-                uint8_t yv = sampleTo8(&channelRows[2][sp], h.depth);
-                uint8_t k = sampleTo8(&channelRows[3][sp], h.depth);
-                // PSD composite CMYK samples are commonly stored inverted relative to intuitive ink values.
-                // Treat them as coverage values after inversion for a stable visual thumbnail.
-                uint8_t C = static_cast<uint8_t>(255 - c), M = static_cast<uint8_t>(255 - m),
-                        Y = static_cast<uint8_t>(255 - yv), K = static_cast<uint8_t>(255 - k);
-                r = mul255(static_cast<uint8_t>(255 - C), static_cast<uint8_t>(255 - K));
-                g = mul255(static_cast<uint8_t>(255 - M), static_cast<uint8_t>(255 - K));
-                b = mul255(static_cast<uint8_t>(255 - Y), static_cast<uint8_t>(255 - K));
-                if (out.hasAlpha) a = sampleTo8(&channelRows[4][sp], h.depth);
-            }
             size_t dp = (static_cast<size_t>(dy) * dstW + dx) * 4;
-            out.pixels[dp + 0] = b;
-            out.pixels[dp + 1] = g;
-            out.pixels[dp + 2] = r;
-            out.pixels[dp + 3] = a;
+            uint32_t n = cnt[dx] ? cnt[dx] : 1;
+            for (int i = 0; i < 4; ++i)
+                out.pixels[dp + i] = static_cast<uint8_t>((acc[size_t(dx) * 4 + i] + n / 2) / n);
         }
     }
 

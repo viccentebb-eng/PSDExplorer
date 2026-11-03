@@ -1,3 +1,5 @@
+// Tests rely on assert(); keep it active in Release builds too.
+#undef NDEBUG
 #include "PsdCore.h"
 #include <cassert>
 #include <cstdint>
@@ -17,6 +19,11 @@ static std::vector<uint8_t> raw_rgb(){
   std::vector<uint8_t> v; header(v,1,3,2,2,3); emptyResourcesAndLayers(v,1); be16(v,0);
   v.insert(v.end(), {255,0,0,255}); v.insert(v.end(), {0,255,0,255}); v.insert(v.end(), {0,0,255,255});
   return v;
+}
+
+static std::vector<uint8_t> raw_gray_checker(){
+  std::vector<uint8_t> v; header(v,1,1,4,2,1); emptyResourcesAndLayers(v,1); be16(v,0);
+  v.insert(v.end(), {0,255,0,255, 255,0,255,0}); return v;
 }
 
 static std::vector<uint8_t> rle_gray_psd(){
@@ -42,6 +49,12 @@ int main(){
     auto v=raw_rgb(); psdx::MemoryStream s(v.data(),v.size()); psdx::ImageBGRA img; std::string d;
     auto st=psdx::DecodeCompositeThumbnail(s,256,img,&d); assert(st==psdx::DecodeStatus::Ok); assert(img.width==2&&img.height==2);
     auto p=img.pixels.data(); assert(p[2]==255&&p[1]==0&&p[0]==0); p+=4; assert(p[2]==0&&p[1]==255&&p[0]==0); p+=4; assert(p[2]==0&&p[1]==0&&p[0]==255);
+  }
+  {
+    // Downscaling must average the source block, not pick a single pixel.
+    auto v=raw_gray_checker(); psdx::MemoryStream s(v.data(),v.size()); psdx::ImageBGRA img; std::string d;
+    auto st=psdx::DecodeCompositeThumbnail(s,2,img,&d); assert(st==psdx::DecodeStatus::Ok); assert(img.width==2&&img.height==1);
+    assert(img.pixels[0]==128&&img.pixels[4]==128);
   }
   {
     auto v=rle_gray_psd(); psdx::MemoryStream s(v.data(),v.size()); psdx::ImageBGRA img; std::string d;
