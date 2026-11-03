@@ -34,7 +34,7 @@ BUILD_WINDOWS.cmd
 Al terminar crea:
 
 ```text
-PSDExplorer-1.2.0-win-x64.zip
+PSDExplorer-1.2.1-win-x64.zip
 ```
 
 ## Flujo con GitHub (recomendado)
