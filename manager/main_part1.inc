@@ -17,18 +17,22 @@
 #include <cwctype>
 #include <iterator>
 #include <climits>
+#include <map>
+#include <set>
 #include "Guids.h"
 #include "PsdCore.h"
-
-#pragma comment(linker,"/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
+#include "InstallDirs.h"
 
 namespace fs = std::filesystem;
 
 namespace {
-constexpr wchar_t kAppName[] = L"PSD Explorer 1.1.2";
-constexpr wchar_t kVersion[] = L"1.1.2";
+constexpr wchar_t kAppName[] = L"PSD Explorer 1.2.0";
+constexpr wchar_t kVersion[] = L"1.2.0";
+constexpr int kSidebarW = 232;
+constexpr int kContentW = 810;
+constexpr int kWindowH = 700;
 
-constexpr int ID_TAB = 100;
+constexpr int ID_NAV0 = 110; // 110..113 sidebar entries
 constexpr int ID_INSTALL = 1001;
 constexpr int ID_UNINSTALL = 1002;
 constexpr int ID_RESTART = 1003;
@@ -62,8 +66,8 @@ constexpr UINT WM_TRAYICON = WM_APP + 30;
 constexpr UINT TRAY_UID = 1;
 
 HWND g_main{};
-HWND g_tab{};
 HWND g_pages[4]{};
+HWND g_nav[4]{};
 HWND g_homeStatus{};
 HWND g_folderEdit{};
 HWND g_recursive{};
@@ -78,6 +82,15 @@ HWND g_fileEdit{};
 HWND g_inspectText{};
 HFONT g_font{};
 HFONT g_fontBold{};
+HFONT g_fontTitle{};
+HFONT g_fontBig{};
+HFONT g_fontSmall{};
+HFONT g_fontMono{};
+HWND g_statusTitle{};
+int g_statusState{0}; // 0 idle, 1 ok, 2 error
+int g_navSel{0};
+int g_dpi{96};
+int S(int v) { return MulDiv(v, g_dpi, 96); }
 std::thread g_worker;
 std::atomic_bool g_cancel{false};
 std::atomic_bool g_working{false};
@@ -103,6 +116,12 @@ void SetTrayState(const std::wstring& text, bool notify = false) {
     }
 }
 
+HICON AppIcon(int px) {
+    HINSTANCE inst = GetModuleHandleW(nullptr);
+    HICON ic = static_cast<HICON>(LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, px, px, LR_DEFAULTCOLOR));
+    return ic ? ic : LoadIconW(nullptr, IDI_APPLICATION);
+}
+
 void AddTrayIcon() {
     ZeroMemory(&g_tray, sizeof(g_tray));
     g_tray.cbSize = sizeof(g_tray);
@@ -110,8 +129,8 @@ void AddTrayIcon() {
     g_tray.uID = TRAY_UID;
     g_tray.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     g_tray.uCallbackMessage = WM_TRAYICON;
-    g_tray.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-    wcsncpy_s(g_tray.szTip, L"PSD Explorer 1.1.2 - Inactivo", _TRUNCATE);
+    g_tray.hIcon = AppIcon(GetSystemMetrics(SM_CXSMICON));
+    wcsncpy_s(g_tray.szTip, L"PSD Explorer - Inactivo", _TRUNCATE);
     if (Shell_NotifyIconW(NIM_ADD, &g_tray)) {
         g_tray.uVersion = NOTIFYICON_VERSION_4;
         Shell_NotifyIconW(NIM_SETVERSION, &g_tray);

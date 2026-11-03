@@ -13,4 +13,5 @@
 
 #include "machine_bridge.inc"
 #include "main_part3.inc"
+#include "ui_theme.inc"
 #include "main_part4.inc"

@@ -3,6 +3,13 @@ on:
   workflow_dispatch:
   push:
     branches: [ main ]
+    tags: [ 'v*' ]
+
+permissions:
+  contents: write
+
+env:
+  PACKAGE: PSDExplorer-1.2.0-win-x64.zip
 
 jobs:
   build:
@@ -23,9 +30,15 @@ jobs:
           Copy-Item build-win/Release/PSDExplorerSetup.exe dist/
           Copy-Item build-win/Release/PSDExplorerAdmin.exe dist/
           Copy-Item README.md dist/
-          Copy-Item CHANGES-1.1.2.txt dist/
-          Compress-Archive -Path dist/* -DestinationPath PSDExplorer-1.1.2-shellfix-win-x64.zip -Force
+          Copy-Item CHANGES.txt dist/
+          Compress-Archive -Path dist/* -DestinationPath $env:PACKAGE -Force
       - uses: actions/upload-artifact@v4
         with:
-          name: PSDExplorer-1.1.2-shellfix-win-x64
-          path: PSDExplorer-1.1.2-shellfix-win-x64.zip
+          name: PSDExplorer-1.2.0-win-x64
+          path: ${{ env.PACKAGE }}
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${{ github.ref_name }}" $env:PACKAGE --title "PSD Explorer ${{ github.ref_name }}" --notes-file CHANGES.txt

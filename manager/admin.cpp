@@ -3,8 +3,11 @@
 #include <string>
 #include <vector>
 #include "Guids.h"
+#include "InstallDirs.h"
 
 namespace {
+
+constexpr wchar_t kShellVersion[] = L"1.2.0";
 
 LONG SetString(HKEY root, const std::wstring& subkey, const wchar_t* valueName, const std::wstring& value) {
     HKEY key{};
@@ -43,7 +46,11 @@ bool RegisterMachine() {
     const std::wstring pf = ProgramFilesDir();
     if (pf.empty()) return false;
     const std::wstring root = pf + L"\\PSDExplorer";
-    const std::wstring appDir = root + L"\\Shell-1.1.2";
+    const std::wstring fingerprint = FileFingerprint(src);
+    if (fingerprint.empty()) return false;
+    // One folder per build: Explorer keeps the previous DLL open, so it can't be overwritten.
+    const std::wstring dirName = L"Shell-" + std::wstring(kShellVersion) + L"-" + fingerprint;
+    const std::wstring appDir = root + L"\\" + dirName;
     if (!EnsureDir(root) || !EnsureDir(appDir)) return false;
     const std::wstring dst = appDir + L"\\PSDExplorerShell.dll";
 
@@ -76,6 +83,7 @@ bool RegisterMachine() {
         L"Software\\Microsoft\\Windows\\CurrentVersion\\PreviewHandlers",
         CLSID_PSDExplorerPreview_Str, L"PSD Explorer Preview Handler") != ERROR_SUCCESS) return false;
 
+    RemoveOldInstallDirs(root, L"Shell-", dirName);
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
     return true;
 }

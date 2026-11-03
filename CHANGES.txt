@@ -1,0 +1,46 @@
+PSD Explorer 1.2.0
+
+Miniaturas
+- Las miniaturas ya no se ven borrosas: la vista previa incrustada de Photoshop (unos 160 px) solo se usa si cubre el tamaño que pide Windows; si no, se decodifica la imagen completa.
+- Reducción por promedio de área (antes tomaba un píxel por bloque y quedaba dentado).
+- Nuevo: decoder para composites ZIP y ZIP con predicción (antes solo RAW y RLE). Ya no se queda el icono de Photoshop en esos archivos.
+- 16 bits: se promedia con la precisión completa y se redondea al final.
+- Transparencia entregada con alfa premultiplicado, como espera Explorer.
+- El panel de vista previa usa el mismo camino que las miniaturas.
+- Límite de tiempo (20 s) y de memoria por archivo, para que un PSD enorme o dañado no cuelgue el Explorador.
+
+Instalador
+- Corrige "La DLL instalada no coincide con la versión nueva": cada build se instala en su propia carpeta (versión + huella de la DLL), así que ya no hay que cerrar Explorer para actualizar. Las carpetas viejas se limpian solas.
+- Misma lógica en el helper de administrador (Program Files).
+- Interfaz nueva: menú lateral, tarjetas, botones planos, tipografía Segoe UI escalada a tu DPI, icono propio y textos en español natural.
+- Tras instalar ofrece reiniciar el Explorador.
+- Manifiesto con controles modernos (v6) y DPI.
+
+Proyecto
+- Pruebas ampliadas: ZIP (Huffman fijo y dinámico), ZIP con predicción de 16 bits, CMYK, datos truncados y basura. Los assert ya no se desactivan en Release.
+- Un solo BUILD_WINDOWS.cmd (el de "shellfix" se eliminó) que ya incluye PSDExplorerAdmin.exe.
+- El workflow publica un Release con el .zip al subir una etiqueta v*.
+
+Pendiente
+- Gestión de color real (perfiles ICC) y modos Lab / Indexado / Duotono.
+
+------------------------------------------------------------------------
+
+PSD Explorer 1.1.2
+
+- Corrige el texto mojibake (CachÃ©, DiagnÃ³stico, TamaÃ±o) compilando todo el proyecto como UTF-8.
+- Añade verificación real de activación COM; ya no confunde "clave escrita" con "handler funcional".
+- Registra el handler también sobre el ProgID efectivo de Photoshop sin cambiar la aplicación predeterminada, para desplazar codecs viejos/rotos que puedan tener precedencia.
+- Detecta REGDB_E_CLASSNOTREG (0x80040154) antes de procesar cientos de archivos.
+- Verifica que la DLL copiada sea byte por byte igual a la DLL que se está instalando.
+- Diagnóstico de miniatura en tres pasos: activación COM, proveedor directo y Explorer/caché.
+- Añade icono en la bandeja del sistema con estado de procesamiento y notificación al finalizar.
+- Cambia los símbolos de estado del listado por OK / ERROR para evitar problemas de glifos.
+- Mantiene el inspector PSD/PSB y el preprocesador de carpetas de 1.1.0.
+- Añade UPDATE_AND_BUILD.cmd y workflow de GitHub Actions para trabajar por git pull en vez de ZIPs manuales.
+
+
+Fix de compilación 1.1.2:
+- Se incluyen thumbcache.h para IThumbnailProvider y WTS_ALPHATYPE.
+- Se incluye shlwapi.h para SHCreateStreamOnFileEx.
+- DllGetClassObject/DllCanUnloadNow se marcan PRIVATE en el .def para eliminar LNK4104.

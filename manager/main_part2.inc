@@ -4,7 +4,11 @@ bool InstallIntegration(std::wstring& error) {
     std::wstring local = GetLocalAppData();
     if (local.empty()) { error = L"No pude localizar LocalAppData."; return false; }
     std::wstring root = local + L"\\PSDExplorer";
-    std::wstring appDir = root + L"\\" + kVersion;
+    std::wstring fingerprint = FileFingerprint(src);
+    if (fingerprint.empty()) { error = L"No pude leer PSDExplorerShell.dll para instalarla."; return false; }
+    // One folder per build: Explorer keeps the previous DLL open, so it can't be overwritten.
+    const std::wstring dirName = std::wstring(kVersion) + L"-" + fingerprint;
+    std::wstring appDir = root + L"\\" + dirName;
     EnsureDir(root);
     if (!EnsureDir(appDir)) { error = L"No pude crear la carpeta de instalación."; return false; }
     std::wstring dst = appDir + L"\\PSDExplorerShell.dll";
@@ -16,8 +20,7 @@ bool InstallIntegration(std::wstring& error) {
         if (!FileExists(dst)) { error = L"La DLL está bloqueada y no existe una copia instalada utilizable."; return false; }
     }
     if (!FilesEqual(src, dst)) {
-        error = L"La DLL instalada no coincide con la versión nueva. Probablemente Windows mantiene la anterior abierta. "
-                L"Reinicia Explorer y vuelve a pulsar Instalar / Reparar.";
+        error = L"La copia de la DLL no quedó idéntica al original. Revisa que el disco no esté lleno ni que un antivirus la esté bloqueando, y vuelve a intentar.";
         return false;
     }
 
@@ -45,6 +48,7 @@ bool InstallIntegration(std::wstring& error) {
                  CLSID_PSDExplorerPreview_Str, L"PSD Explorer Preview Handler");
     SetRegString(HKEY_CURRENT_USER, L"Software\\PSDExplorer", L"Version", kVersion);
     SetRegString(HKEY_CURRENT_USER, L"Software\\PSDExplorer", L"InstallPath", dst);
+    RemoveOldInstallDirs(root, L"", dirName);
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
 
     HRESULT verifyHr = VerifyComActivation();
@@ -252,20 +256,33 @@ std::wstring VerifyIntegrationReport() {
 void UpdateHomeStatus() {
     if (!g_homeStatus) return;
     std::wstring path;
-    bool ok = IsInstalled(&path);
+    bool installed = IsInstalled(&path);
     std::wostringstream os;
-    os << (ok ? L"● Integración activa\r\n" : L"○ Integración no instalada\r\n");
-    if (ok) {
-        HRESULT comHr = VerifyComActivation();
-        os << L"PSD: registrado para miniaturas y vista previa\r\n"
-           << L"PSB: registrado para miniaturas y vista previa\r\n"
-           << L"Activación COM: " << (SUCCEEDED(comHr) ? L"OK" : (L"ERROR " + HexHr(comHr))) << L"\r\n"
-           << L"DLL: " << path << L"\r\n\r\n"
-           << L"Si Activación COM muestra ERROR, el problema es la integración con Windows, no el parser PSD/PSB.";
+    std::wstring title;
+    if (!installed) {
+        g_statusState = 0;
+        title = L"Todavía no está instalado";
+        os << L"Pulsa Instalar / reparar para que Windows muestre las miniaturas de tus PSD y PSB.\r\n"
+           << L"Se instala solo para tu usuario y no cambia con qué programa abres los archivos.";
     } else {
-        os << L"Pulsa Instalar / Reparar. La instalación es por usuario y no cambia Photoshop como aplicación predeterminada.";
+        HRESULT comHr = VerifyComActivation();
+        if (SUCCEEDED(comHr)) {
+            g_statusState = 1;
+            title = L"Todo funcionando";
+            os << L"PSD y PSB registrados para miniaturas y vista previa.\r\n"
+               << L"Windows puede cargar el proveedor sin problemas.\r\n\r\n"
+               << L"Instalado en: " << path;
+        } else {
+            g_statusState = 2;
+            title = L"Instalado, pero Windows no lo puede cargar";
+            os << L"Error " << HexHr(comHr) << L". Pulsa Instalar / reparar y luego Reiniciar Explorer.\r\n"
+               << L"Si sigue igual, abre Diagnóstico para ver en qué paso falla.\r\n\r\n"
+               << L"Instalado en: " << path;
+        }
     }
     SetWindowTextW(g_homeStatus, os.str().c_str());
+    if (g_statusTitle) SetWindowTextW(g_statusTitle, title.c_str());
+    if (g_pages[0]) InvalidateRect(g_pages[0], nullptr, TRUE);
 }
 
 std::wstring PickFolder(HWND owner) {

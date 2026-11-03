@@ -5,6 +5,8 @@
 #include <cstring>
 #include <limits>
 #include <cmath>
+#include <chrono>
+#include <functional>
 
 namespace psdx {
 
@@ -211,6 +213,154 @@ bool decodePackBitsRow(const std::vector<uint8_t>& src, std::vector<uint8_t>& ds
     return dst.size() == expected;
 }
 
+// Minimal streaming DEFLATE decoder (RFC 1950/1951), derived from the structure of
+// zlib's "puff". Output goes to a sink in chunks so a huge composite never has to be
+// held in memory; the sink may return false to stop early.
+class Inflater {
+public:
+    enum class Result { Done, Stopped, Error };
+    using Source = std::function<int()>;
+    using Sink = std::function<bool(const uint8_t*, size_t)>;
+
+    Inflater(Source src, Sink sink) : src_(std::move(src)), sink_(std::move(sink)) { chunk_.reserve(kChunk + 300); }
+
+    Result run() {
+        try {
+            int cmf = nextByte(), flg = nextByte();
+            if ((cmf & 0x0F) != 8 || ((cmf << 8) | flg) % 31 != 0 || (flg & 0x20)) return Result::Error;
+            int last;
+            do {
+                last = static_cast<int>(bits(1));
+                switch (bits(2)) {
+                    case 0: stored(); break;
+                    case 1: fixedBlock(); break;
+                    case 2: dynamicBlock(); break;
+                    default: return Result::Error;
+                }
+            } while (!last);
+            return flush() ? Result::Done : Result::Stopped;
+        } catch (const Stop&) { return Result::Stopped; }
+        catch (const Fail&) { return Result::Error; }
+    }
+
+private:
+    struct Fail {};
+    struct Stop {};
+    struct Huffman { uint16_t count[16]; uint16_t symbol[288]; };
+    static constexpr size_t kChunk = 64 * 1024;
+    static constexpr uint32_t kWindow = 32768;
+
+    Source src_; Sink sink_;
+    uint32_t bitBuf_{0}; int bitCnt_{0};
+    uint8_t window_[kWindow]{}; uint32_t pos_{0};
+    std::vector<uint8_t> chunk_;
+
+    int nextByte() { int b = src_(); if (b < 0) throw Fail{}; return b; }
+    uint32_t bits(int need) {
+        uint32_t v = bitBuf_;
+        while (bitCnt_ < need) { v |= static_cast<uint32_t>(nextByte()) << bitCnt_; bitCnt_ += 8; }
+        bitBuf_ = v >> need; bitCnt_ -= need;
+        return v & ((1u << need) - 1);
+    }
+    bool flush() {
+        if (chunk_.empty()) return true;
+        bool ok = sink_(chunk_.data(), chunk_.size());
+        chunk_.clear();
+        return ok;
+    }
+    void put(uint8_t b) {
+        window_[pos_++ & (kWindow - 1)] = b;
+        chunk_.push_back(b);
+        if (chunk_.size() >= kChunk && !flush()) throw Stop{};
+    }
+    void stored() {
+        bitBuf_ = 0; bitCnt_ = 0;
+        uint32_t len = static_cast<uint32_t>(nextByte()); len |= static_cast<uint32_t>(nextByte()) << 8;
+        uint32_t nlen = static_cast<uint32_t>(nextByte()); nlen |= static_cast<uint32_t>(nextByte()) << 8;
+        if (len != (~nlen & 0xFFFFu)) throw Fail{};
+        while (len--) put(static_cast<uint8_t>(nextByte()));
+    }
+    static int construct(Huffman& h, const uint16_t* length, int n) {
+        for (int i = 0; i < 16; ++i) h.count[i] = 0;
+        for (int s = 0; s < n; ++s) ++h.count[length[s]];
+        if (h.count[0] == n) return 0;
+        int left = 1;
+        for (int len = 1; len < 16; ++len) { left <<= 1; left -= h.count[len]; if (left < 0) return left; }
+        uint16_t offs[16]; offs[1] = 0;
+        for (int len = 1; len < 15; ++len) offs[len + 1] = static_cast<uint16_t>(offs[len] + h.count[len]);
+        for (int s = 0; s < n; ++s) if (length[s]) h.symbol[offs[length[s]]++] = static_cast<uint16_t>(s);
+        return left;
+    }
+    int decode(const Huffman& h) {
+        int code = 0, first = 0, index = 0;
+        for (int len = 1; len < 16; ++len) {
+            code |= static_cast<int>(bits(1));
+            int count = h.count[len];
+            if (code - count < first) return h.symbol[index + (code - first)];
+            index += count; first += count; first <<= 1; code <<= 1;
+        }
+        throw Fail{};
+    }
+    void codes(const Huffman& lc, const Huffman& dc) {
+        static const uint16_t lbase[] = {3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258};
+        static const uint16_t lext[] = {0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0};
+        static const uint16_t dbase[] = {1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577};
+        static const uint16_t dext[] = {0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13};
+        for (;;) {
+            int sym = decode(lc);
+            if (sym < 256) { put(static_cast<uint8_t>(sym)); continue; }
+            if (sym == 256) return;
+            sym -= 257;
+            if (sym >= 29) throw Fail{};
+            uint32_t len = lbase[sym] + bits(lext[sym]);
+            int ds = decode(dc);
+            if (ds >= 30) throw Fail{};
+            uint32_t dist = dbase[ds] + bits(dext[ds]);
+            if (dist > pos_ || dist > kWindow) throw Fail{};
+            while (len--) put(window_[(pos_ - dist) & (kWindow - 1)]);
+        }
+    }
+    void fixedBlock() {
+        Huffman lc, dc; uint16_t lengths[288];
+        int s = 0;
+        for (; s < 144; ++s) lengths[s] = 8;
+        for (; s < 256; ++s) lengths[s] = 9;
+        for (; s < 280; ++s) lengths[s] = 7;
+        for (; s < 288; ++s) lengths[s] = 8;
+        construct(lc, lengths, 288);
+        for (s = 0; s < 30; ++s) lengths[s] = 5;
+        construct(dc, lengths, 30);
+        codes(lc, dc);
+    }
+    void dynamicBlock() {
+        static const uint8_t order[19] = {16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15};
+        int nlen = static_cast<int>(bits(5)) + 257, ndist = static_cast<int>(bits(5)) + 1, ncode = static_cast<int>(bits(4)) + 4;
+        if (nlen > 286 || ndist > 30) throw Fail{};
+        uint16_t lengths[320]{};
+        for (int i = 0; i < ncode; ++i) lengths[order[i]] = static_cast<uint16_t>(bits(3));
+        Huffman lencode;
+        if (construct(lencode, lengths, 19) != 0) throw Fail{};
+        int idx = 0;
+        while (idx < nlen + ndist) {
+            int sym = decode(lencode);
+            if (sym < 16) { lengths[idx++] = static_cast<uint16_t>(sym); continue; }
+            uint16_t len = 0; int rep;
+            if (sym == 16) { if (idx == 0) throw Fail{}; len = lengths[idx - 1]; rep = 3 + static_cast<int>(bits(2)); }
+            else if (sym == 17) rep = 3 + static_cast<int>(bits(3));
+            else rep = 11 + static_cast<int>(bits(7));
+            if (idx + rep > nlen + ndist) throw Fail{};
+            while (rep--) lengths[idx++] = len;
+        }
+        if (lengths[256] == 0) throw Fail{};
+        Huffman lc, dc;
+        int err = construct(lc, lengths, nlen);
+        if (err && (err < 0 || nlen - lc.count[0] != 1)) throw Fail{};
+        err = construct(dc, lengths + nlen, ndist);
+        if (err && (err < 0 || ndist - dc.count[0] != 1)) throw Fail{};
+        codes(lc, dc);
+    }
+};
+
 struct RowLayout {
     uint16_t compression{};
     uint64_t pixelDataStart{};
@@ -221,14 +371,12 @@ struct RowLayout {
 DecodeStatus readRowLayout(ByteStream& s, const Sections& sec, RowLayout& layout, std::string* detail) {
     if (!s.seek(sec.imageDataStart)) return DecodeStatus::IoError;
     if (!readU16(s, layout.compression)) return DecodeStatus::IoError;
-    if (layout.compression > 1) {
-        if (detail) *detail = layout.compression == 2 ? "Composite ZIP no implementado en 1.1" :
-                              layout.compression == 3 ? "Composite ZIP Prediction no implementado en 1.1" :
-                              "Compresión composite desconocida";
+    if (layout.compression > 3) {
+        if (detail) *detail = "Compresión composite desconocida";
         return DecodeStatus::Unsupported;
     }
     layout.pixelDataStart = s.tell();
-    if (layout.compression == 0) return DecodeStatus::Ok;
+    if (layout.compression == 0 || layout.compression >= 2) return DecodeStatus::Ok;
 
     uint64_t rows64 = uint64_t(sec.h.channels) * sec.h.height;
     if (rows64 > 4'000'000ull) return DecodeStatus::TooLarge;
@@ -251,10 +399,6 @@ DecodeStatus readRowLayout(ByteStream& s, const Sections& sec, RowLayout& layout
         off = next;
     }
     return DecodeStatus::Ok;
-}
-
-uint8_t sampleTo8(const uint8_t* p, uint16_t depth) {
-    return depth == 16 ? p[0] : p[0]; // PSD 16-bit is big-endian: high byte is sufficient for thumbnail.
 }
 
 uint8_t mul255(uint8_t a, uint8_t b) {
@@ -298,7 +442,7 @@ DecodeStatus DecodeCompositeThumbnail(ByteStream& stream, uint32_t maxEdge,
                                       ImageBGRA& out, std::string* detail) {
     out = {};
     if (maxEdge == 0) maxEdge = 256;
-    maxEdge = std::min<uint32_t>(maxEdge, 4096);
+    maxEdge = std::min<uint32_t>(maxEdge, 2048);
 
     Sections sec;
     DecodeStatus st = locateSections(stream, sec, detail);
@@ -312,7 +456,7 @@ DecodeStatus DecodeCompositeThumbnail(ByteStream& stream, uint32_t maxEdge,
         if (detail) *detail = "Fallback composite: modo de color no soportado (solo Gray/RGB/CMYK)";
         return DecodeStatus::Unsupported;
     }
-    uint16_t baseChannels = h.colorMode == 1 ? 1 : (h.colorMode == 3 ? 3 : 4);
+    const uint16_t baseChannels = h.colorMode == 1 ? 1 : (h.colorMode == 3 ? 3 : 4);
     if (h.channels < baseChannels) {
         if (detail) *detail = "Número de canales insuficiente";
         return DecodeStatus::Invalid;
@@ -322,110 +466,171 @@ DecodeStatus DecodeCompositeThumbnail(ByteStream& stream, uint32_t maxEdge,
     st = readRowLayout(stream, sec, layout, detail);
     if (st != DecodeStatus::Ok) return st;
 
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    auto timedOut = [&]() { return std::chrono::steady_clock::now() > deadline; };
+
     const uint32_t srcW = h.width, srcH = h.height;
-    double scale = std::min(1.0, double(maxEdge) / double(std::max(srcW, srcH)));
-    uint32_t dstW = std::max<uint32_t>(1, static_cast<uint32_t>(std::floor(srcW * scale + 0.5)));
-    uint32_t dstH = std::max<uint32_t>(1, static_cast<uint32_t>(std::floor(srcH * scale + 0.5)));
-    uint64_t pixCount = uint64_t(dstW) * dstH;
-    if (pixCount > 16'777'216ull) return DecodeStatus::TooLarge; // 4096^2
+    const double scale = std::min(1.0, double(maxEdge) / double(std::max(srcW, srcH)));
+    const uint32_t dstW = std::max<uint32_t>(1, static_cast<uint32_t>(std::floor(srcW * scale + 0.5)));
+    const uint32_t dstH = std::max<uint32_t>(1, static_cast<uint32_t>(std::floor(srcH * scale + 0.5)));
+    const uint64_t pixCount = uint64_t(dstW) * dstH;
+    if (pixCount > 4'194'304ull) return DecodeStatus::TooLarge; // 2048^2
 
-    out.width = dstW;
-    out.height = dstH;
-    out.hasAlpha = h.channels > baseChannels;
-    out.pixels.assign(static_cast<size_t>(pixCount) * 4, 255);
-
+    const bool hasAlpha = h.channels > baseChannels;
+    const uint16_t planes = static_cast<uint16_t>(baseChannels + (hasAlpha ? 1 : 0));
     const uint32_t bytesPerSample = h.depth / 8;
-    uint64_t rowBytes64 = uint64_t(srcW) * bytesPerSample;
+    const uint64_t rowBytes64 = uint64_t(srcW) * bytesPerSample;
     if (rowBytes64 > 1ull << 31) return DecodeStatus::TooLarge;
-    size_t rowBytes = static_cast<size_t>(rowBytes64);
+    const size_t rowBytes = static_cast<size_t>(rowBytes64);
 
-    std::vector<std::vector<uint8_t>> channelRows(baseChannels + (out.hasAlpha ? 1 : 0));
-    for (auto& v : channelRows) v.resize(rowBytes);
-    std::vector<uint8_t> compressed, unpacked;
-
-    auto readChannelRow = [&](uint16_t channel, uint32_t y, std::vector<uint8_t>& row) -> bool {
-        if (layout.compression == 0) {
-            uint64_t planeBytes = uint64_t(rowBytes) * srcH;
-            uint64_t off = layout.pixelDataStart + uint64_t(channel) * planeBytes + uint64_t(y) * rowBytes;
-            if (off > stream.size() || rowBytes > stream.size() - off || !stream.seek(off)) return false;
-            return stream.read(row.data(), rowBytes);
-        }
-        size_t idx = static_cast<size_t>(uint64_t(channel) * srcH + y);
-        if (idx >= layout.rleCounts.size()) return false;
-        uint32_t count = layout.rleCounts[idx];
-        compressed.resize(count);
-        if (!stream.seek(layout.rleOffsets[idx]) || (count && !stream.read(compressed.data(), count))) return false;
-        if (!decodePackBitsRow(compressed, unpacked, rowBytes)) return false;
-        std::copy(unpacked.begin(), unpacked.end(), row.begin());
-        return true;
-    };
-
-    const uint16_t needed = static_cast<uint16_t>(baseChannels + (out.hasAlpha ? 1 : 0));
-    auto convert = [&](size_t sp, uint8_t& r, uint8_t& g, uint8_t& b, uint8_t& a) {
-        a = 255;
-        if (h.colorMode == 1) {
-            r = g = b = sampleTo8(&channelRows[0][sp], h.depth);
-            if (out.hasAlpha) a = sampleTo8(&channelRows[1][sp], h.depth);
-        } else if (h.colorMode == 3) {
-            r = sampleTo8(&channelRows[0][sp], h.depth);
-            g = sampleTo8(&channelRows[1][sp], h.depth);
-            b = sampleTo8(&channelRows[2][sp], h.depth);
-            if (out.hasAlpha) a = sampleTo8(&channelRows[3][sp], h.depth);
-        } else { // CMYK: practical thumbnail conversion, not color-managed proofing.
-            uint8_t c = sampleTo8(&channelRows[0][sp], h.depth);
-            uint8_t m = sampleTo8(&channelRows[1][sp], h.depth);
-            uint8_t yv = sampleTo8(&channelRows[2][sp], h.depth);
-            uint8_t k = sampleTo8(&channelRows[3][sp], h.depth);
-            // PSD composite CMYK samples are stored inverted (255 = no ink).
-            r = mul255(c, k);
-            g = mul255(m, k);
-            b = mul255(yv, k);
-            if (out.hasAlpha) a = sampleTo8(&channelRows[4][sp], h.depth);
-        }
-    };
-
-    // Area-average downsampling: each destination pixel averages up to
-    // kTaps x kTaps evenly spaced source samples inside its footprint. This avoids the
-    // aliasing of nearest-neighbour sampling while keeping I/O bounded on huge PSBs.
+    // Area-average downsampling: every destination pixel averages up to kTaps x kTaps evenly
+    // spaced source samples inside its footprint. Avoids nearest-neighbour aliasing while
+    // keeping I/O bounded on huge PSBs. Tables map source rows/columns to their destination.
     constexpr uint32_t kTaps = 4;
-    std::vector<uint32_t> acc(size_t(dstW) * 4), cnt(dstW);
+    std::vector<int32_t> rowDst(srcH, -1);
+    std::vector<uint32_t> cntY(dstH), cntX(dstW);
     for (uint32_t dy = 0; dy < dstH; ++dy) {
-        std::fill(acc.begin(), acc.end(), 0u);
-        std::fill(cnt.begin(), cnt.end(), 0u);
-        uint32_t sy0 = static_cast<uint32_t>((uint64_t(dy) * srcH) / dstH);
-        uint32_t sy1 = std::max(sy0 + 1, static_cast<uint32_t>((uint64_t(dy + 1) * srcH) / dstH));
-        uint32_t nY = std::min(sy1 - sy0, kTaps);
-        for (uint32_t ky = 0; ky < nY; ++ky) {
-            uint32_t sy = std::min(srcH - 1, sy0 + (ky * (sy1 - sy0)) / nY);
-            for (uint16_t c = 0; c < needed; ++c) {
-                if (!readChannelRow(c, sy, channelRows[c])) {
-                    if (detail) *detail = "No se pudo leer/descomprimir una fila composite";
-                    return DecodeStatus::IoError;
+        uint32_t a = static_cast<uint32_t>((uint64_t(dy) * srcH) / dstH);
+        uint32_t b = std::max(a + 1, static_cast<uint32_t>((uint64_t(dy + 1) * srcH) / dstH));
+        uint32_t n = std::min(b - a, kTaps);
+        cntY[dy] = n;
+        for (uint32_t k = 0; k < n; ++k) rowDst[std::min(srcH - 1, a + (k * (b - a)) / n)] = static_cast<int32_t>(dy);
+    }
+    std::vector<std::pair<uint32_t, uint32_t>> cols; // (source x, destination x)
+    for (uint32_t dx = 0; dx < dstW; ++dx) {
+        uint32_t a = static_cast<uint32_t>((uint64_t(dx) * srcW) / dstW);
+        uint32_t b = std::max(a + 1, static_cast<uint32_t>((uint64_t(dx + 1) * srcW) / dstW));
+        uint32_t n = std::min(b - a, kTaps);
+        cntX[dx] = n;
+        for (uint32_t k = 0; k < n; ++k) cols.emplace_back(std::min(srcW - 1, a + (k * (b - a)) / n), dx);
+    }
+    // rowDst overwrites on collisions (tiny sources); recount the real taps per row.
+    std::fill(cntY.begin(), cntY.end(), 0u);
+    for (uint32_t y = 0; y < srcH; ++y) if (rowDst[y] >= 0) ++cntY[rowDst[y]];
+
+    std::vector<std::vector<uint32_t>> acc(planes, std::vector<uint32_t>(static_cast<size_t>(pixCount), 0u));
+    auto accumulate = [&](uint16_t plane, uint32_t y, const uint8_t* row) {
+        const int32_t dy = rowDst[y];
+        if (dy < 0) return;
+        uint32_t* dst = acc[plane].data() + size_t(dy) * dstW;
+        if (h.depth == 16) {
+            for (const auto& c : cols) dst[c.second] += (uint32_t(row[size_t(c.first) * 2]) << 8) | row[size_t(c.first) * 2 + 1];
+        } else {
+            for (const auto& c : cols) dst[c.second] += row[c.first];
+        }
+    };
+
+    std::vector<uint8_t> row(rowBytes), compressed, unpacked;
+    if (layout.compression <= 1) {
+        for (uint16_t c = 0; c < planes; ++c) {
+            for (uint32_t y = 0; y < srcH; ++y) {
+                if (rowDst[y] < 0) continue;
+                if ((y & 63u) == 0 && timedOut()) { if (detail) *detail = "Tiempo agotado decodificando el composite"; return DecodeStatus::TooLarge; }
+                bool ok;
+                if (layout.compression == 0) {
+                    uint64_t planeBytes = uint64_t(rowBytes) * srcH;
+                    uint64_t off = layout.pixelDataStart + uint64_t(c) * planeBytes + uint64_t(y) * rowBytes;
+                    ok = off <= stream.size() && rowBytes <= stream.size() - off && stream.seek(off) && stream.read(row.data(), rowBytes);
+                } else {
+                    size_t idx = static_cast<size_t>(uint64_t(c) * srcH + y);
+                    ok = idx < layout.rleCounts.size();
+                    if (ok) {
+                        uint32_t count = layout.rleCounts[idx];
+                        compressed.resize(count);
+                        ok = stream.seek(layout.rleOffsets[idx]) && (!count || stream.read(compressed.data(), count)) &&
+                             decodePackBitsRow(compressed, unpacked, rowBytes);
+                        if (ok) std::copy(unpacked.begin(), unpacked.end(), row.begin());
+                    }
                 }
-            }
-            for (uint32_t dx = 0; dx < dstW; ++dx) {
-                uint32_t sx0 = static_cast<uint32_t>((uint64_t(dx) * srcW) / dstW);
-                uint32_t sx1 = std::max(sx0 + 1, static_cast<uint32_t>((uint64_t(dx + 1) * srcW) / dstW));
-                uint32_t nX = std::min(sx1 - sx0, kTaps);
-                for (uint32_t kx = 0; kx < nX; ++kx) {
-                    uint32_t sx = std::min(srcW - 1, sx0 + (kx * (sx1 - sx0)) / nX);
-                    uint8_t r, g, b, a;
-                    convert(static_cast<size_t>(sx) * bytesPerSample, r, g, b, a);
-                    uint32_t* p = &acc[size_t(dx) * 4];
-                    p[0] += b; p[1] += g; p[2] += r; p[3] += a;
-                    ++cnt[dx];
-                }
+                if (!ok) { if (detail) *detail = "No se pudo leer/descomprimir una fila composite"; return DecodeStatus::IoError; }
+                accumulate(c, y, row.data());
             }
         }
-        for (uint32_t dx = 0; dx < dstW; ++dx) {
-            size_t dp = (static_cast<size_t>(dy) * dstW + dx) * 4;
-            uint32_t n = cnt[dx] ? cnt[dx] : 1;
-            for (int i = 0; i < 4; ++i)
-                out.pixels[dp + i] = static_cast<uint8_t>((acc[size_t(dx) * 4 + i] + n / 2) / n);
+    } else {
+        // ZIP / ZIP with prediction: one zlib stream with every plane back to back.
+        if (!stream.seek(layout.pixelDataStart)) return DecodeStatus::IoError;
+        std::vector<uint8_t> inbuf(64 * 1024);
+        size_t inPos = 0, inLen = 0;
+        auto src = [&]() -> int {
+            if (inPos == inLen) {
+                uint64_t left = stream.size() - stream.tell();
+                if (!left) return -1;
+                inLen = static_cast<size_t>(std::min<uint64_t>(left, inbuf.size()));
+                if (!stream.read(inbuf.data(), inLen)) return -1;
+                inPos = 0;
+            }
+            return inbuf[inPos++];
+        };
+        size_t filled = 0; uint16_t plane = 0; uint32_t y = 0;
+        bool timeout = false;
+        auto sink = [&](const uint8_t* data, size_t n) -> bool {
+            while (n) {
+                size_t take = std::min(n, rowBytes - filled);
+                std::memcpy(row.data() + filled, data, take);
+                filled += take; data += take; n -= take;
+                if (filled < rowBytes) continue;
+                filled = 0;
+                if (rowDst[y] >= 0) {
+                    if (layout.compression == 3) {
+                        if (h.depth == 16) {
+                            for (uint32_t x = 1; x < srcW; ++x) {
+                                uint32_t prev = (uint32_t(row[size_t(x - 1) * 2]) << 8) | row[size_t(x - 1) * 2 + 1];
+                                uint32_t cur = (uint32_t(row[size_t(x) * 2]) << 8) | row[size_t(x) * 2 + 1];
+                                cur = (cur + prev) & 0xFFFFu;
+                                row[size_t(x) * 2] = static_cast<uint8_t>(cur >> 8);
+                                row[size_t(x) * 2 + 1] = static_cast<uint8_t>(cur);
+                            }
+                        } else {
+                            for (uint32_t x = 1; x < srcW; ++x) row[x] = static_cast<uint8_t>(row[x] + row[x - 1]);
+                        }
+                    }
+                    accumulate(plane, y, row.data());
+                } else if (layout.compression == 3) {
+                    // Prediction is cumulative per row only; skipped rows need no state.
+                }
+                if ((y & 63u) == 0 && timedOut()) { timeout = true; return false; }
+                if (++y == srcH) { y = 0; if (++plane == planes) return false; }
+            }
+            return true;
+        };
+        Inflater inf(src, sink);
+        auto r = inf.run();
+        if (timeout) { if (detail) *detail = "Tiempo agotado decodificando el composite"; return DecodeStatus::TooLarge; }
+        if (r == Inflater::Result::Error || plane < planes) {
+            if (detail) *detail = "Flujo ZIP del composite dañado o incompleto";
+            return DecodeStatus::Invalid;
         }
     }
 
-    if (detail) *detail = layout.compression == 0 ? "Composite RAW decodificado" : "Composite RLE decodificado";
+    out.width = dstW;
+    out.height = dstH;
+    out.hasAlpha = hasAlpha;
+    out.pixels.assign(static_cast<size_t>(pixCount) * 4, 255);
+    for (uint32_t dy = 0; dy < dstH; ++dy) {
+        for (uint32_t dx = 0; dx < dstW; ++dx) {
+            const size_t i = size_t(dy) * dstW + dx;
+            const uint32_t n = std::max<uint32_t>(1, cntY[dy] * cntX[dx]);
+            auto avg = [&](uint16_t p) -> uint8_t {
+                uint32_t v = (acc[p][i] + n / 2) / n;
+                return h.depth == 16 ? static_cast<uint8_t>((v * 255u + 32767u) / 65535u) : static_cast<uint8_t>(v);
+            };
+            uint8_t r, g, b, a = hasAlpha ? avg(baseChannels) : 255;
+            if (h.colorMode == 1) {
+                r = g = b = avg(0);
+            } else if (h.colorMode == 3) {
+                r = avg(0); g = avg(1); b = avg(2);
+            } else { // CMYK: practical conversion, not color-managed. PSD stores 255 = no ink.
+                uint8_t k = avg(3);
+                r = mul255(avg(0), k); g = mul255(avg(1), k); b = mul255(avg(2), k);
+            }
+            const size_t dp = i * 4;
+            out.pixels[dp + 0] = b; out.pixels[dp + 1] = g; out.pixels[dp + 2] = r; out.pixels[dp + 3] = a;
+        }
+    }
+
+    if (detail) *detail = layout.compression == 0 ? "Composite RAW decodificado" :
+                          layout.compression == 1 ? "Composite RLE decodificado" :
+                          layout.compression == 2 ? "Composite ZIP decodificado" : "Composite ZIP Prediction decodificado";
     return DecodeStatus::Ok;
 }
 

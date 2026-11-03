@@ -133,30 +133,18 @@ void InspectSelectedFile() {
     os << L"Compresión composite: " << CompressionName(r.compositeCompression) << L"\r\n\r\n";
 
     if (r.hasEmbeddedJpeg) {
-        os << L"Diagnóstico: COMPATIBLE. PSD Explorer puede usar el preview JPEG sin decodificar las capas/composite.";
-    } else if ((r.compositeCompression == 0 || r.compositeCompression == 1) &&
+        const bool full = r.compositeCompression <= 3 && (r.header.depth == 8 || r.header.depth == 16) &&
+                          (r.header.colorMode == 1 || r.header.colorMode == 3 || r.header.colorMode == 4);
+        os << L"Diagnóstico: COMPATIBLE. ";
+        if (full) os << L"Para miniaturas grandes se decodifica la imagen completa; el preview incrustado solo se usa si alcanza el tamaño pedido.";
+        else os << L"Se usa el preview JPEG incrustado; es chico, así que las miniaturas grandes pueden verse suaves.";
+    } else if (r.compositeCompression <= 3 &&
                (r.header.depth == 8 || r.header.depth == 16) &&
                (r.header.colorMode == 1 || r.header.colorMode == 3 || r.header.colorMode == 4)) {
         os << L"Diagnóstico: COMPATIBLE por composite " << CompressionName(r.compositeCompression) << L".";
-    } else if (r.compositeCompression == 2 || r.compositeCompression == 3) {
-        os << L"Diagnóstico: este archivo NO trae preview JPEG y usa " << CompressionName(r.compositeCompression)
-           << L". La 1.1 identifica correctamente este caso, pero el decoder ZIP todavía no está implementado; "
-              L"por eso puede seguir apareciendo el icono PSB/PSD.";
     } else {
         os << L"Diagnóstico: el formato es válido, pero el fallback actual no cubre esta combinación de profundidad/modo/compresión.";
     }
     os << L"\r\n\r\nDetalle del parser: " << Utf8ToWide(r.detail);
     SetWindowTextW(g_inspectText, os.str().c_str());
 }
-
-HWND MakeLabel(HWND parent, const wchar_t* text, int x, int y, int w, int h, bool bold = false) {
-    HWND c = CreateWindowW(L"STATIC", text, WS_CHILD | WS_VISIBLE | SS_LEFT, x, y, w, h, parent, nullptr, nullptr, nullptr);
-    SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(bold ? g_fontBold : g_font), TRUE); return c;
-}
-
-HWND MakeButton(HWND parent, const wchar_t* text, int id, int x, int y, int w, int h, bool def = false) {
-    HWND c = CreateWindowW(L"BUTTON", text, WS_CHILD | WS_VISIBLE | (def ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON),
-                           x, y, w, h, parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), nullptr, nullptr);
-    SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(g_font), TRUE); return c;
-}
-

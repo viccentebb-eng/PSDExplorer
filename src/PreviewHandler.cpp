@@ -105,23 +105,12 @@ HRESULT PreviewHandler::RenderBitmap() {
     if (!stream_) return E_UNEXPECTED;
     UINT w = static_cast<UINT>(std::max<LONG>(1, rect_.right - rect_.left));
     UINT h = static_cast<UINT>(std::max<LONG>(1, rect_.bottom - rect_.top));
-    UINT edge = std::min<UINT>(4096, std::max(w, h) * 2u);
+    UINT edge = std::min<UINT>(2048, std::max(w, h) * 2u);
     edge = std::max<UINT>(edge, 512);
 
     ComStreamAdapter adapter(stream_);
     if (!adapter.valid()) return E_FAIL;
-    std::vector<uint8_t> jpeg;
-    uint32_t jw=0,jh=0; std::string detail;
-    auto st = psdx::ExtractEmbeddedJpeg(adapter, jpeg, jw, jh, &detail);
-    if (st == psdx::DecodeStatus::Ok && !jpeg.empty()) {
-        HRESULT hr = DecodeJpegToHBitmap(jpeg, edge, &bitmap_);
-        if (SUCCEEDED(hr)) return hr;
-    }
-    if (!adapter.seek(0)) return E_FAIL;
-    psdx::ImageBGRA image;
-    st = psdx::DecodeCompositeThumbnail(adapter, edge, image, &detail);
-    if (st != psdx::DecodeStatus::Ok) return E_FAIL;
-    return ImageToHBitmap(image, &bitmap_);
+    return RenderPsdToHBitmap(adapter, edge, &bitmap_);
 }
 
 HRESULT PreviewHandler::DoPreview() {

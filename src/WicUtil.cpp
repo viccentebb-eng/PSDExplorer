@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <vector>
 #include <cmath>
+#include <string>
 
 namespace {
 
@@ -34,7 +35,22 @@ HRESULT PixelsToDib(const uint8_t* pixels, UINT w, UINT h, UINT stride, HBITMAP*
 
 HRESULT ImageToHBitmap(const psdx::ImageBGRA& image, HBITMAP* bitmap) {
     if (image.pixels.size() < size_t(image.width) * image.height * 4) return E_INVALIDARG;
-    return PixelsToDib(image.pixels.data(), image.width, image.height, image.width * 4, bitmap);
+    HRESULT hr = PixelsToDib(image.pixels.data(), image.width, image.height, image.width * 4, bitmap);
+    if (SUCCEEDED(hr) && image.hasAlpha && *bitmap) {
+        // Explorer composites ARGB thumbnails as premultiplied alpha.
+        BITMAP bm{};
+        if (GetObjectW(*bitmap, sizeof(bm), &bm) && bm.bmBits) {
+            auto* p = static_cast<uint8_t*>(bm.bmBits);
+            const size_t n = size_t(image.width) * image.height;
+            for (size_t i = 0; i < n; ++i, p += 4) {
+                const uint32_t a = p[3];
+                p[0] = static_cast<uint8_t>((p[0] * a + 127) / 255);
+                p[1] = static_cast<uint8_t>((p[1] * a + 127) / 255);
+                p[2] = static_cast<uint8_t>((p[2] * a + 127) / 255);
+            }
+        }
+    }
+    return hr;
 }
 
 HRESULT DecodeJpegToHBitmap(const std::vector<uint8_t>& jpeg, UINT maxEdge, HBITMAP* bitmap,
@@ -117,4 +133,29 @@ HRESULT DecodeJpegToHBitmap(const std::vector<uint8_t>& jpeg, UINT maxEdge, HBIT
     if (hg) GlobalFree(hg);
     if (uninit) CoUninitialize();
     return hr;
+}
+
+HRESULT RenderPsdToHBitmap(psdx::ByteStream& stream, UINT edge, HBITMAP* bitmap, bool* hasAlpha) {
+    if (!bitmap) return E_POINTER;
+    *bitmap = nullptr;
+    if (hasAlpha) *hasAlpha = false;
+    edge = std::min<UINT>(std::max<UINT>(edge, 1), 2048);
+
+    std::vector<uint8_t> jpeg;
+    uint32_t jw = 0, jh = 0;
+    std::string detail;
+    const bool haveJpeg = psdx::ExtractEmbeddedJpeg(stream, jpeg, jw, jh, &detail) == psdx::DecodeStatus::Ok && !jpeg.empty();
+
+    if (haveJpeg && std::max(jw, jh) >= edge && SUCCEEDED(DecodeJpegToHBitmap(jpeg, edge, bitmap))) return S_OK;
+
+    if (stream.seek(0)) {
+        psdx::ImageBGRA image;
+        if (psdx::DecodeCompositeThumbnail(stream, edge, image, &detail) == psdx::DecodeStatus::Ok &&
+            SUCCEEDED(ImageToHBitmap(image, bitmap))) {
+            if (hasAlpha) *hasAlpha = image.hasAlpha;
+            return S_OK;
+        }
+    }
+    if (haveJpeg && SUCCEEDED(DecodeJpegToHBitmap(jpeg, edge, bitmap))) return S_OK;
+    return E_FAIL;
 }

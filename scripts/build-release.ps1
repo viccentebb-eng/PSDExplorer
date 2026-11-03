@@ -12,12 +12,13 @@ ctest --test-dir build-win -C Release --output-on-failure
 $dist = Join-Path $root "dist"
 if (Test-Path $dist) { Remove-Item $dist -Recurse -Force }
 New-Item $dist -ItemType Directory | Out-Null
-Copy-Item "build-win\Release\PSDExplorerShell.dll" $dist
-Copy-Item "build-win\Release\PSDExplorerSetup.exe" $dist
+foreach ($f in "PSDExplorerShell.dll", "PSDExplorerSetup.exe", "PSDExplorerAdmin.exe") {
+    Copy-Item "build-win\Release\$f" $dist
+}
 Copy-Item "README.md" $dist
-Copy-Item "CHANGES-1.1.2.txt" $dist
+Copy-Item "CHANGES.txt" $dist
 
-$zip = Join-Path $root "PSDExplorer-1.1.2-win-x64.zip"
+$zip = Join-Path $root "PSDExplorer-1.2.0-win-x64.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
 Compress-Archive -Path "$dist\*" -DestinationPath $zip
 Write-Host "OK: $zip"

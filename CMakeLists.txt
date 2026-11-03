@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.20)
-project(PSDExplorer VERSION 1.1.2 LANGUAGES CXX)
+project(PSDExplorer VERSION 1.2.0 LANGUAGES CXX)
+if(WIN32)
+  enable_language(RC)
+endif()
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -37,10 +40,14 @@ if(WIN32)
   target_link_libraries(PSDExplorerShell PRIVATE psdcore windowscodecs ole32 shell32 shlwapi comctl32 gdi32 user32)
   set_target_properties(PSDExplorerShell PROPERTIES OUTPUT_NAME "PSDExplorerShell")
 
-  add_executable(PSDExplorerSetup WIN32 manager/main.cpp)
+  add_executable(PSDExplorerSetup WIN32 manager/main.cpp manager/app.rc)
   target_include_directories(PSDExplorerSetup PRIVATE src)
   target_compile_definitions(PSDExplorerSetup PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-  target_link_libraries(PSDExplorerSetup PRIVATE psdcore shell32 shlwapi advapi32 comctl32 user32 gdi32 ole32)
+  target_link_libraries(PSDExplorerSetup PRIVATE psdcore shell32 shlwapi advapi32 comctl32 user32 gdi32 ole32 uxtheme)
+  # The manifest (common controls 6, DPI awareness) is embedded through app.rc.
+  if(MSVC)
+    target_link_options(PSDExplorerSetup PRIVATE /MANIFEST:NO)
+  endif()
 
   # Small elevated helper. Explorer's isolated thumbnail host can fail to see a
   # per-user InprocServer32 registration on some Windows 11 configurations.

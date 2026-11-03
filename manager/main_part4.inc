@@ -1,110 +1,157 @@
 LRESULT CALLBACK PageProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-    if (msg == WM_COMMAND || msg == WM_NOTIFY) {
-        return g_main ? SendMessageW(g_main, msg, wp, lp) : 0;
+    switch (msg) {
+        case WM_COMMAND:
+        case WM_NOTIFY:
+        case WM_DRAWITEM:
+            return g_main ? SendMessageW(g_main, msg, wp, lp) : 0;
+        case WM_ERASEBKGND: {
+            // Background, cards and the status dot are all painted here so that owner-drawn
+            // buttons can ask their parent for the right backdrop (DrawThemeParentBackground).
+            HDC dc = reinterpret_cast<HDC>(wp);
+            RECT rc{}; GetClientRect(hwnd, &rc);
+            FillRect(dc, &rc, g_brBg);
+            int idx = PageIndex(hwnd);
+            if (idx >= 0) for (const RECT& c : g_cards[idx]) DrawCard(dc, c);
+            if (idx == 0) DrawStatusDot(dc);
+            return 1;
+        }
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX: {
+            HDC dc = reinterpret_cast<HDC>(wp);
+            HWND ctl = reinterpret_cast<HWND>(lp);
+            bool onCard = true;
+            COLORREF col = kText;
+            auto it = g_labels.find(ctl);
+            if (it != g_labels.end()) {
+                onCard = it->second.onCard;
+                if (it->second.kind == LabelKind::Muted) col = kMuted;
+            }
+            SetTextColor(dc, col);
+            SetBkColor(dc, onCard ? kCard : kBg);
+            return reinterpret_cast<LRESULT>(onCard ? g_brCard : g_brBg);
+        }
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
 HWND CreatePage(HWND parent) {
-    HWND p = CreateWindowW(L"STATIC", L"", WS_CHILD | WS_VISIBLE, 12, 44, 880, 552, parent, nullptr, nullptr, nullptr);
-    return p;
+    return CreateWindowW(L"PSDExplorerPage", L"", WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+                         S(kSidebarW), 0, S(kContentW), S(kWindowH), parent, nullptr, nullptr, nullptr);
+}
+
+void PageHeader(int page, const wchar_t* title, const wchar_t* subtitle) {
+    MakeLabel(g_pages[page], title, 32, 26, 700, 38, LabelKind::Title);
+    MakeLabel(g_pages[page], subtitle, 32, 68, 746, 24, LabelKind::Muted);
 }
 
 void CreatePages(HWND hwnd) {
-    RECT r{}; GetClientRect(hwnd, &r);
-    g_tab = CreateWindowW(WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
-                          18, 18, r.right - 36, r.bottom - 36, hwnd,
-                          reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_TAB)), nullptr, nullptr);
-    SendMessageW(g_tab, WM_SETFONT, reinterpret_cast<WPARAM>(g_font), TRUE);
-    const wchar_t* tabs[] = {L"Inicio", L"Miniaturas", L"Caché", L"Diagnóstico"};
-    for (int i = 0; i < 4; ++i) { TCITEMW ti{}; ti.mask = TCIF_TEXT; ti.pszText = const_cast<LPWSTR>(tabs[i]); TabCtrl_InsertItem(g_tab, i, &ti); }
-    RECT tr{}; GetClientRect(g_tab, &tr); TabCtrl_AdjustRect(g_tab, FALSE, &tr);
-    for (auto& page : g_pages) page = CreateWindowW(L"PSDExplorerPage", L"", WS_CHILD | WS_VISIBLE, tr.left, tr.top,
-                                                     tr.right - tr.left, tr.bottom - tr.top, g_tab, nullptr, nullptr, nullptr);
+    const wchar_t* navText[] = {L"Inicio", L"Precargar carpeta", L"Caché de miniaturas", L"Diagnóstico"};
+    for (int i = 0; i < 4; ++i)
+        g_nav[i] = MakeButton(hwnd, navText[i], ID_NAV0 + i, 12, 108 + i * 46, kSidebarW - 24, 40, BtnKind::Nav);
+    for (auto& page : g_pages) page = CreatePage(hwnd);
 
-    // Inicio
-    MakeLabel(g_pages[0], L"PSD Explorer", 24, 18, 480, 34, true);
-    MakeLabel(g_pages[0], L"Miniaturas y panel de vista previa para PSD / PSB en Windows 10/11 x64.", 24, 54, 760, 26);
-    HWND group = CreateWindowW(L"BUTTON", L"Estado de integración", WS_CHILD | WS_VISIBLE | BS_GROUPBOX,
-                               24, 92, 805, 195, g_pages[0], nullptr, nullptr, nullptr);
-    SendMessageW(group, WM_SETFONT, reinterpret_cast<WPARAM>(g_font), TRUE);
-    g_homeStatus = CreateWindowW(L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_LEFT, 42, 122, 770, 145,
-                                 g_pages[0], reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_HOME_STATUS)), nullptr, nullptr);
-    SendMessageW(g_homeStatus, WM_SETFONT, reinterpret_cast<WPARAM>(g_font), TRUE);
-    MakeButton(g_pages[0], L"Instalar / Reparar", ID_INSTALL, 24, 315, 170, 38, true);
-    MakeButton(g_pages[0], L"Verificar integración", ID_VERIFY, 208, 315, 175, 38);
-    MakeButton(g_pages[0], L"Reiniciar Explorer", ID_RESTART, 397, 315, 160, 38);
-    MakeButton(g_pages[0], L"Desinstalar", ID_UNINSTALL, 571, 315, 130, 38);
-    MakeLabel(g_pages[0], L"Consejo: si un PSB muestra el icono de Photoshop, abre Diagnóstico y analiza ese archivo. Ahí verás si tiene preview incrustado y qué compresión usa.", 24, 380, 805, 60);
+    // ---- Inicio ----
+    PageHeader(0, L"Inicio", L"Miniaturas y vista previa de archivos PSD y PSB en el Explorador de Windows.");
+    AddCard(0, 32, 112, 746, 196);
+    g_statusDot = Scaled(56, 138, 18, 18);
+    g_statusTitle = MakeLabel(g_pages[0], L"", 88, 130, 660, 32, LabelKind::Big, true);
+    g_homeStatus = MakeLabel(g_pages[0], L"", 56, 176, 698, 112, LabelKind::Normal, true);
+    MakeButton(g_pages[0], L"Instalar / reparar", ID_INSTALL, 32, 330, 200, 44, BtnKind::Primary);
+    MakeButton(g_pages[0], L"Verificar", ID_VERIFY, 246, 330, 140, 44);
+    MakeButton(g_pages[0], L"Reiniciar Explorer", ID_RESTART, 400, 330, 190, 44);
+    MakeButton(g_pages[0], L"Desinstalar", ID_UNINSTALL, 604, 330, 174, 44, BtnKind::Danger);
+    AddCard(0, 32, 402, 746, 104);
+    MakeLabel(g_pages[0], L"Consejo", 56, 418, 300, 24, LabelKind::Section, true);
+    MakeLabel(g_pages[0], L"Si un PSD o PSB sigue mostrando el icono de Photoshop, ve a Diagnóstico y analiza ese archivo: "
+                          L"ahí ves si trae vista previa incrustada y qué compresión usa.",
+              56, 446, 698, 52, LabelKind::Muted, true);
 
-    // Miniaturas
-    MakeLabel(g_pages[1], L"Preprocesar carpeta", 24, 18, 450, 30, true);
-    MakeLabel(g_pages[1], L"Pide las miniaturas a Explorer una por una para llenar la caché y muestra el avance real.", 24, 50, 780, 24);
-    g_folderEdit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL | ES_READONLY,
-                                   24, 88, 645, 30, g_pages[1], reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_FOLDER_EDIT)), nullptr, nullptr);
-    SendMessageW(g_folderEdit, WM_SETFONT, reinterpret_cast<WPARAM>(g_font), TRUE);
-    MakeButton(g_pages[1], L"Elegir carpeta…", ID_FOLDER_PICK, 684, 86, 145, 34);
-    g_recursive = CreateWindowW(L"BUTTON", L"Incluir subcarpetas", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
-                                24, 134, 170, 26, g_pages[1], reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_RECURSIVE)), nullptr, nullptr);
+    // ---- Precargar carpeta ----
+    PageHeader(1, L"Precargar carpeta", L"Pide las miniaturas a Windows una por una para llenar la caché y ves el avance real.");
+    AddCard(1, 32, 112, 746, 140);
+    g_folderEdit = MakeField(g_pages[1], 56, 134, 536, 32, ID_FOLDER_EDIT, ES_AUTOHSCROLL | ES_READONLY, WS_EX_CLIENTEDGE);
+    MakeButton(g_pages[1], L"Elegir carpeta…", ID_FOLDER_PICK, 606, 132, 148, 36);
+    g_recursive = CreateWindowW(L"BUTTON", L"Incluir subcarpetas", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
+                                S(56), S(192), S(190), S(28), g_pages[1], reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_RECURSIVE)), nullptr, nullptr);
     SendMessageW(g_recursive, WM_SETFONT, reinterpret_cast<WPARAM>(g_font), TRUE);
     SendMessageW(g_recursive, BM_SETCHECK, BST_CHECKED, 0);
-    MakeLabel(g_pages[1], L"Tamaño de precalentamiento:", 220, 135, 190, 24);
-    g_sizeCombo = CreateWindowW(L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST,
-                                410, 131, 130, 200, g_pages[1], reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SIZE_COMBO)), nullptr, nullptr);
+    MakeLabel(g_pages[1], L"Tamaño:", 262, 196, 64, 24, LabelKind::Normal, true);
+    g_sizeCombo = CreateWindowW(L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST,
+                                S(328), S(191), S(104), S(200), g_pages[1], reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_SIZE_COMBO)), nullptr, nullptr);
     SendMessageW(g_sizeCombo, WM_SETFONT, reinterpret_cast<WPARAM>(g_font), TRUE);
     SendMessageW(g_sizeCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"256 px"));
     SendMessageW(g_sizeCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"512 px"));
     SendMessageW(g_sizeCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"1024 px"));
     SendMessageW(g_sizeCombo, CB_SETCURSEL, 1, 0);
-    g_generate = MakeButton(g_pages[1], L"Generar / precargar", ID_GENERATE, 565, 129, 170, 34, true);
-    g_cancelBtn = MakeButton(g_pages[1], L"Cancelar", ID_CANCEL, 745, 129, 84, 34);
+    g_generate = MakeButton(g_pages[1], L"Generar", ID_GENERATE, 530, 186, 130, 38, BtnKind::Primary);
+    g_cancelBtn = MakeButton(g_pages[1], L"Cancelar", ID_CANCEL, 670, 186, 84, 38);
     EnableWindow(g_cancelBtn, FALSE);
-    g_progress = CreateWindowExW(0, PROGRESS_CLASSW, L"", WS_CHILD | WS_VISIBLE | PBS_SMOOTH,
-                                 24, 181, 805, 22, g_pages[1], reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_PROGRESS)), nullptr, nullptr);
+
+    AddCard(1, 32, 272, 746, 392);
+    g_progress = CreateWindowExW(0, PROGRESS_CLASSW, L"", WS_CHILD | WS_VISIBLE,
+                                 S(56), S(296), S(698), S(10), g_pages[1], reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_PROGRESS)), nullptr, nullptr);
+    SetWindowTheme(g_progress, L"", L"");
+    SendMessageW(g_progress, PBM_SETBARCOLOR, 0, kAccent);
+    SendMessageW(g_progress, PBM_SETBKCOLOR, 0, kBorder);
     SendMessageW(g_progress, PBM_SETRANGE32, 0, 100);
-    g_progressText = MakeLabel(g_pages[1], L"Listo.", 24, 211, 805, 24);
-    g_log = CreateWindowExW(WS_EX_CLIENTEDGE, L"LISTBOX", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | LBS_NOINTEGRALHEIGHT,
-                            24, 244, 805, 244, g_pages[1], reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_LOG)), nullptr, nullptr);
-    SendMessageW(g_log, WM_SETFONT, reinterpret_cast<WPARAM>(g_font), TRUE);
-    MakeLabel(g_pages[1], L"OK = Explorer obtuvo una miniatura. ERROR = Windows no pudo producirla; revisa ese archivo en Diagnóstico.", 24, 500, 805, 30);
+    g_progressText = MakeLabel(g_pages[1], L"Listo para empezar.", 56, 316, 698, 24, LabelKind::Muted, true);
+    g_log = CreateWindowExW(0, L"LISTBOX", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | LBS_NOINTEGRALHEIGHT | LBS_NOSEL,
+                            S(56), S(348), S(698), S(262), g_pages[1], reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_LOG)), nullptr, nullptr);
+    SendMessageW(g_log, WM_SETFONT, reinterpret_cast<WPARAM>(g_fontMono), TRUE);
+    SetWindowTheme(g_log, L"Explorer", nullptr);
+    MakeLabel(g_pages[1], L"OK = Windows obtuvo la miniatura. ERROR = no pudo; revisa ese archivo en Diagnóstico.",
+              56, 620, 698, 36, LabelKind::Muted, true);
 
-    // Cache
-    MakeLabel(g_pages[2], L"Caché de miniaturas", 24, 18, 450, 30, true);
-    MakeLabel(g_pages[2], L"PSD Explorer entrega imágenes al sistema; Windows las conserva en su propia caché compartida.", 24, 50, 780, 24);
-    g_cacheInfo = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
-                                  24, 90, 805, 245, g_pages[2], reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_CACHE_INFO)), nullptr, nullptr);
-    SendMessageW(g_cacheInfo, WM_SETFONT, reinterpret_cast<WPARAM>(g_font), TRUE);
-    MakeButton(g_pages[2], L"Actualizar tamaño", ID_CACHE_REFRESH, 24, 358, 155, 36);
-    MakeButton(g_pages[2], L"Limpiar caché de Windows", ID_CACHE_CLEAR, 194, 358, 205, 36);
-    MakeLabel(g_pages[2], L"Limpiar no desinstala PSD Explorer. Sí borra miniaturas de otros formatos porque Microsoft usa las mismas bases de datos para todo Explorer.", 24, 420, 805, 55);
+    // ---- Caché ----
+    PageHeader(2, L"Caché de miniaturas", L"PSD Explorer entrega las imágenes; Windows las guarda en su propia caché compartida.");
+    AddCard(2, 32, 112, 746, 236);
+    g_cacheInfo = MakeField(g_pages[2], 56, 132, 698, 196, ID_CACHE_INFO, ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 0);
+    MakeButton(g_pages[2], L"Actualizar tamaño", ID_CACHE_REFRESH, 32, 372, 190, 44);
+    MakeButton(g_pages[2], L"Limpiar caché de Windows", ID_CACHE_CLEAR, 236, 372, 260, 44, BtnKind::Danger);
+    AddCard(2, 32, 442, 746, 110);
+    MakeLabel(g_pages[2], L"Antes de limpiar", 56, 458, 300, 24, LabelKind::Section, true);
+    MakeLabel(g_pages[2], L"Limpiar no desinstala PSD Explorer, pero sí borra las miniaturas de todos los formatos, "
+                          L"porque Windows usa las mismas bases de datos para todo el Explorador.",
+              56, 486, 698, 56, LabelKind::Muted, true);
 
-    // Diagnostico
-    MakeLabel(g_pages[3], L"Inspector PSD / PSB", 24, 18, 450, 30, true);
-    MakeLabel(g_pages[3], L"Comprueba cabecera, preview incrustado, modo de color y compresión del composite.", 24, 50, 780, 24);
-    g_fileEdit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL | ES_READONLY,
-                                 24, 88, 645, 30, g_pages[3], reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_FILE_EDIT)), nullptr, nullptr);
-    SendMessageW(g_fileEdit, WM_SETFONT, reinterpret_cast<WPARAM>(g_font), TRUE);
-    MakeButton(g_pages[3], L"Elegir archivo…", ID_FILE_PICK, 684, 86, 145, 34);
-    MakeButton(g_pages[3], L"Analizar", ID_INSPECT, 24, 132, 120, 34, true);
-    MakeButton(g_pages[3], L"Probar miniatura", ID_TEST_THUMB, 156, 132, 145, 34);
-    g_inspectText = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"Selecciona un PSD o PSB para analizarlo.",
-                                    WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL,
-                                    24, 184, 805, 322, g_pages[3], reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_INSPECT_TEXT)), nullptr, nullptr);
-    SendMessageW(g_inspectText, WM_SETFONT, reinterpret_cast<WPARAM>(g_font), TRUE);
+    // ---- Diagnóstico ----
+    PageHeader(3, L"Diagnóstico", L"Revisa un archivo: cabecera, vista previa incrustada, modo de color y compresión.");
+    AddCard(3, 32, 112, 746, 72);
+    g_fileEdit = MakeField(g_pages[3], 56, 130, 536, 32, ID_FILE_EDIT, ES_AUTOHSCROLL | ES_READONLY, WS_EX_CLIENTEDGE);
+    MakeButton(g_pages[3], L"Elegir archivo…", ID_FILE_PICK, 606, 128, 148, 36);
+    MakeButton(g_pages[3], L"Analizar", ID_INSPECT, 32, 202, 140, 42, BtnKind::Primary);
+    MakeButton(g_pages[3], L"Probar miniatura", ID_TEST_THUMB, 186, 202, 190, 42);
+    AddCard(3, 32, 264, 746, 400);
+    g_inspectText = MakeField(g_pages[3], 56, 284, 698, 360, ID_INSPECT_TEXT, ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL, 0,
+                              L"Elige un PSD o PSB para analizarlo.");
+    SendMessageW(g_inspectText, WM_SETFONT, reinterpret_cast<WPARAM>(g_fontMono), TRUE);
 
     for (int i = 1; i < 4; ++i) ShowWindow(g_pages[i], SW_HIDE);
+    ShowWindow(g_pages[0], SW_SHOW);
     UpdateHomeStatus(); UpdateCacheInfo();
 }
 
 void SwitchPage(int index) {
     if (index < 0 || index > 3) return;
-    for (int i = 0; i < 4; ++i) ShowWindow(g_pages[i], i == index ? SW_SHOW : SW_HIDE);
+    g_navSel = index;
+    for (int i = 0; i < 4; ++i) { ShowWindow(g_pages[i], i == index ? SW_SHOW : SW_HIDE); InvalidateRect(g_nav[i], nullptr, FALSE); }
     if (index == 2) UpdateCacheInfo();
 }
 
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_CREATE: CreatePages(hwnd); AddTrayIcon(); return 0;
+        case WM_ERASEBKGND: {
+            HDC dc = reinterpret_cast<HDC>(wp);
+            RECT rc{}; GetClientRect(hwnd, &rc);
+            FillRect(dc, &rc, g_brBg);
+            DrawSidebar(dc, rc);
+            return 1;
+        }
+        case WM_DRAWITEM:
+            if (wp != 0) { DrawOwnerButton(reinterpret_cast<const DRAWITEMSTRUCT*>(lp)); return TRUE; }
+            break;
         case WM_TRAYICON:
             if (LOWORD(lp) == WM_LBUTTONDBLCLK || LOWORD(lp) == NIN_SELECT) {
                 ShowWindow(hwnd, SW_RESTORE);
@@ -112,24 +159,33 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 return 0;
             }
             break;
-        case WM_NOTIFY: {
-            auto* nm = reinterpret_cast<NMHDR*>(lp);
-            if (nm && nm->idFrom == ID_TAB && nm->code == TCN_SELCHANGE) {
-                SwitchPage(TabCtrl_GetCurSel(g_tab)); return 0;
-            }
-            break;
-        }
         case WM_COMMAND:
+            if (LOWORD(wp) >= ID_NAV0 && LOWORD(wp) < ID_NAV0 + 4) { SwitchPage(LOWORD(wp) - ID_NAV0); return 0; }
             switch (LOWORD(wp)) {
                 case ID_INSTALL: {
                     std::wstring err;
-                    if (InstallIntegration(err)) MessageBoxW(hwnd, L"Integración instalada/reparada y activación COM verificada. Reinicia Explorer antes de precargar carpetas.", kAppName, MB_ICONINFORMATION);
-                    else MessageBoxW(hwnd, err.c_str(), kAppName, MB_ICONERROR);
-                    UpdateHomeStatus(); return 0;
+                    HCURSOR old = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+                    bool ok = InstallIntegration(err);
+                    SetCursor(old);
+                    UpdateHomeStatus();
+                    if (ok) {
+                        if (MessageBoxW(hwnd,
+                                L"Listo, quedó instalado.\n\nPara que Windows empiece a usar la versión nueva hay que reiniciar el Explorador "
+                                L"(se cierran las ventanas de carpetas un momento). ¿Lo reinicio ahora?",
+                                kAppName, MB_ICONINFORMATION | MB_YESNO) == IDYES) {
+                            RestartExplorer(hwnd, false);
+                            UpdateHomeStatus();
+                        }
+                    } else {
+                        MessageBoxW(hwnd, err.c_str(), kAppName, MB_ICONERROR);
+                    }
+                    return 0;
                 }
                 case ID_UNINSTALL: {
-                    if (MessageBoxW(hwnd, L"¿Retirar la integración de PSD/PSB para este usuario?", kAppName, MB_ICONQUESTION | MB_YESNO) == IDYES) {
-                        std::wstring err; UninstallIntegration(err); UpdateHomeStatus();
+                    if (MessageBoxW(hwnd, L"¿Quito la integración de PSD y PSB para este usuario?", kAppName, MB_ICONQUESTION | MB_YESNO) == IDYES) {
+                        std::wstring err;
+                        if (!UninstallIntegration(err) && !err.empty()) MessageBoxW(hwnd, err.c_str(), kAppName, MB_ICONERROR);
+                        UpdateHomeStatus();
                     }
                     return 0;
                 }
@@ -155,7 +211,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 case ID_INSPECT: InspectSelectedFile(); return 0;
                 case ID_TEST_THUMB: {
                     wchar_t p[32768]{}; GetWindowTextW(g_fileEdit, p, static_cast<int>(std::size(p)));
-                    if (!FileExists(p)) { MessageBoxW(hwnd, L"Selecciona un archivo primero.", kAppName, MB_ICONINFORMATION); return 0; }
+                    if (!FileExists(p)) { MessageBoxW(hwnd, L"Primero elige un archivo.", kAppName, MB_ICONINFORMATION); return 0; }
                     HRESULT comHr = VerifyComActivation();
                     HRESULT directHr = RequestProviderThumbnailDirect(p, 512);
                     HRESULT shellHr = RequestShellThumbnail(p, 512);
@@ -164,13 +220,13 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                        << L"Proveedor directo: " << (SUCCEEDED(directHr) ? L"OK" : L"ERROR") << L" (" << HexHr(directHr) << L")\r\n"
                        << L"Explorer / caché: " << (SUCCEEDED(shellHr) ? L"OK" : L"ERROR") << L" (" << HexHr(shellHr) << L")\r\n\r\n";
                     if (comHr == REGDB_E_CLASSNOTREG)
-                        os << L"La clase COM no está registrada/visible para Windows. El parser del archivo puede ser compatible y aun así Explorer no podrá usarlo.";
+                        os << L"Windows no tiene registrada la clase COM. El archivo se puede leer, pero el Explorador no va a poder usar el proveedor. Pulsa Instalar / reparar.";
                     else if (SUCCEEDED(directHr) && FAILED(shellHr))
-                        os << L"El proveedor sí genera la miniatura directamente; el fallo está en la asociación/caché del Shell.";
+                        os << L"El proveedor sí genera la miniatura directo; el problema está en la asociación de archivos o en la caché del Explorador.";
                     else if (FAILED(directHr))
-                        os << L"La integración COM carga, pero el proveedor no pudo producir la miniatura para este archivo.";
+                        os << L"El proveedor carga, pero no pudo producir la miniatura de este archivo.";
                     else
-                        os << L"La ruta completa está funcionando.";
+                        os << L"Todo el camino funciona.";
                     MessageBoxW(hwnd, os.str().c_str(), kAppName, SUCCEEDED(shellHr) ? MB_ICONINFORMATION : MB_ICONWARNING); return 0;
                 }
             }
@@ -179,7 +235,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             size_t total = static_cast<size_t>(wp);
             g_totalFiles = total;
             SendMessageW(g_progress, PBM_SETRANGE32, 0, static_cast<LPARAM>(std::max<size_t>(1, total)));
-            std::wstring s = total ? (L"Encontrados " + std::to_wstring(total) + L" archivos. Generando…") : L"No se encontraron PSD/PSB.";
+            std::wstring s = total ? (L"Encontré " + std::to_wstring(total) + L" archivos. Generando…") : L"No encontré archivos PSD ni PSB.";
             SetWindowTextW(g_progressText, s.c_str()); return 0;
         }
         case WM_APP_PROGRESS_ITEM: {
@@ -195,8 +251,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             SendMessageW(g_log, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(row.c_str()));
             int cnt = static_cast<int>(SendMessageW(g_log, LB_GETCOUNT, 0, 0));
             if (cnt > 0) SendMessageW(g_log, LB_SETTOPINDEX, cnt - 1, 0);
-            SetWindowTextW(g_progressText, (L"Procesados: " + std::to_wstring(done) + L" / " + std::to_wstring(g_totalFiles) + L"   |   " + name).c_str());
-            SetTrayState(L"PSD Explorer - Procesando " + std::to_wstring(done) + L" / " + std::to_wstring(g_totalFiles));
+            SetWindowTextW(g_progressText, (L"Procesados: " + std::to_wstring(done) + L" de " + std::to_wstring(g_totalFiles) + L"   |   " + name).c_str());
+            SetTrayState(L"PSD Explorer - Procesando " + std::to_wstring(done) + L" de " + std::to_wstring(g_totalFiles));
             delete p; return 0;
         }
         case WM_APP_DONE: {
@@ -213,7 +269,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_CLOSE:
             if (g_working.load()) {
-                if (MessageBoxW(hwnd, L"Hay un proceso de miniaturas en curso. ¿Cancelar y cerrar?", kAppName, MB_ICONQUESTION | MB_YESNO) != IDYES) return 0;
+                if (MessageBoxW(hwnd, L"Todavía se están generando miniaturas. ¿Cancelo y cierro?", kAppName, MB_ICONQUESTION | MB_YESNO) != IDYES) return 0;
                 g_cancel = true;
             }
             DestroyWindow(hwnd); return 0;
@@ -221,7 +277,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             RemoveTrayIcon();
             g_cancel = true;
             if (g_worker.joinable()) g_worker.join();
-            if (g_font) DeleteObject(g_font); if (g_fontBold) DeleteObject(g_fontBold);
+            DestroyTheme();
             PostQuitMessage(0); return 0;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
@@ -229,33 +285,27 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int show) {
-    SetProcessDPIAware();
     HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    INITCOMMONCONTROLSEX ic{sizeof(ic), ICC_STANDARD_CLASSES | ICC_PROGRESS_CLASS | ICC_TAB_CLASSES};
+    INITCOMMONCONTROLSEX ic{sizeof(ic), ICC_STANDARD_CLASSES | ICC_PROGRESS_CLASS};
     InitCommonControlsEx(&ic);
-
-    NONCLIENTMETRICSW ncm{sizeof(ncm)};
-    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0);
-    lstrcpyW(ncm.lfMessageFont.lfFaceName, L"Segoe UI");
-    ncm.lfMessageFont.lfHeight = -16;
-    g_font = CreateFontIndirectW(&ncm.lfMessageFont);
-    LOGFONTW bold = ncm.lfMessageFont; bold.lfWeight = FW_BOLD; bold.lfHeight = -24;
-    g_fontBold = CreateFontIndirectW(&bold);
+    InitTheme();
 
     WNDCLASSEXW pageWc{sizeof(pageWc)};
     pageWc.lpfnWndProc = PageProc; pageWc.hInstance = hInst; pageWc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-    pageWc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1); pageWc.lpszClassName = L"PSDExplorerPage";
+    pageWc.hbrBackground = nullptr; pageWc.lpszClassName = L"PSDExplorerPage";
     RegisterClassExW(&pageWc);
 
     WNDCLASSEXW wc{sizeof(wc)};
     wc.lpfnWndProc = WndProc; wc.hInstance = hInst; wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-    wc.hIcon = LoadIcon(nullptr, IDI_APPLICATION); wc.hIconSm = wc.hIcon;
-    wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1); wc.lpszClassName = L"PSDExplorerManager111";
+    wc.hIcon = AppIcon(GetSystemMetrics(SM_CXICON)); wc.hIconSm = AppIcon(GetSystemMetrics(SM_CXSMICON));
+    wc.hbrBackground = nullptr; wc.lpszClassName = L"PSDExplorerManager120";
     RegisterClassExW(&wc);
 
-    g_main = CreateWindowExW(0, wc.lpszClassName, kAppName,
-                             WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-                             CW_USEDEFAULT, CW_USEDEFAULT, 930, 675, nullptr, nullptr, hInst, nullptr);
+    const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+    RECT frame{0, 0, S(kSidebarW + kContentW), S(kWindowH)};
+    AdjustWindowRect(&frame, style, FALSE);
+    g_main = CreateWindowExW(0, wc.lpszClassName, kAppName, style, CW_USEDEFAULT, CW_USEDEFAULT,
+                             frame.right - frame.left, frame.bottom - frame.top, nullptr, nullptr, hInst, nullptr);
     if (!g_main) { if (SUCCEEDED(co)) CoUninitialize(); return 1; }
     ShowWindow(g_main, show); UpdateWindow(g_main);
     MSG msg{};

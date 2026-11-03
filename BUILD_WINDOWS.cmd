@@ -17,11 +17,13 @@ if exist dist rmdir /s /q dist
 mkdir dist
 copy /y build-win\Release\PSDExplorerShell.dll dist\ >nul
 copy /y build-win\Release\PSDExplorerSetup.exe dist\ >nul
+copy /y build-win\Release\PSDExplorerAdmin.exe dist\ >nul
 copy /y README.md dist\ >nul
-copy /y CHANGES-1.1.2.txt dist\ >nul
-powershell -NoProfile -Command "Compress-Archive -Path 'dist\*' -DestinationPath 'PSDExplorer-1.1.2-win-x64.zip' -Force"
+copy /y CHANGES.txt dist\ >nul
+powershell -NoProfile -Command "Compress-Archive -Path 'dist\*' -DestinationPath 'PSDExplorer-1.2.0-win-x64.zip' -Force"
 echo.
-echo LISTO: PSDExplorer-1.1.2-win-x64.zip
+echo LISTO: PSDExplorer-1.2.0-win-x64.zip
+echo Los tres archivos (Setup, Shell y Admin) deben quedar en la misma carpeta.
 pause
 exit /b 0
 :fail
