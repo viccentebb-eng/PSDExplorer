@@ -18,7 +18,7 @@ foreach ($f in "PSDExplorerShell.dll", "PSDExplorerSetup.exe", "PSDExplorerAdmin
 Copy-Item "README.md" $dist
 Copy-Item "CHANGES.txt" $dist
 
-$zip = Join-Path $root "PSDExplorer-1.2.0-win-x64.zip"
+$zip = Join-Path $root "PSDExplorer-1.2.1-win-x64.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
 Compress-Archive -Path "$dist\*" -DestinationPath $zip
 Write-Host "OK: $zip"

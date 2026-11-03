@@ -1,6 +1,10 @@
-# PSD Explorer 1.2.0
+# PSD Explorer 1.2.1
 
 Extensión de Windows Explorer para miniaturas y vista previa de archivos Adobe Photoshop **PSD / PSB**.
+
+## Novedades de 1.2.1
+
+- **Actualizar ya no deja cargada la DLL vieja.** El instalador y "Reiniciar Explorer" ahora cierran los procesos de vista previa (prevhost) y de miniaturas (dllhost) que tengan la DLL anterior; Windows abre otros con la nueva. Antes la vista previa seguía borrosa hasta cerrar sesión.
 
 ## Novedades de 1.2.0
 

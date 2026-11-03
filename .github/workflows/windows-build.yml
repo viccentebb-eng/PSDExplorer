@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 env:
-  PACKAGE: PSDExplorer-1.2.0-win-x64.zip
+  PACKAGE: PSDExplorer-1.2.1-win-x64.zip
 
 jobs:
   build:
@@ -34,7 +34,7 @@ jobs:
           Compress-Archive -Path dist/* -DestinationPath $env:PACKAGE -Force
       - uses: actions/upload-artifact@v4
         with:
-          name: PSDExplorer-1.2.0-win-x64
+          name: PSDExplorer-1.2.1-win-x64
           path: ${{ env.PACKAGE }}
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')

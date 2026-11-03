@@ -4,10 +4,11 @@
 #include <vector>
 #include "Guids.h"
 #include "InstallDirs.h"
+#include "ReleaseHosts.h"
 
 namespace {
 
-constexpr wchar_t kShellVersion[] = L"1.2.0";
+constexpr wchar_t kShellVersion[] = L"1.2.1";
 
 LONG SetString(HKEY root, const std::wstring& subkey, const wchar_t* valueName, const std::wstring& value) {
     HKEY key{};
@@ -83,6 +84,7 @@ bool RegisterMachine() {
         L"Software\\Microsoft\\Windows\\CurrentVersion\\PreviewHandlers",
         CLSID_PSDExplorerPreview_Str, L"PSD Explorer Preview Handler") != ERROR_SUCCESS) return false;
 
+    ReleaseShellHosts();
     RemoveOldInstallDirs(root, L"Shell-", dirName);
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
     return true;

@@ -48,6 +48,7 @@ bool InstallIntegration(std::wstring& error) {
                  CLSID_PSDExplorerPreview_Str, L"PSD Explorer Preview Handler");
     SetRegString(HKEY_CURRENT_USER, L"Software\\PSDExplorer", L"Version", kVersion);
     SetRegString(HKEY_CURRENT_USER, L"Software\\PSDExplorer", L"InstallPath", dst);
+    ReleaseShellHosts();
     RemoveOldInstallDirs(root, L"", dirName);
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
 
@@ -95,6 +96,7 @@ void RestartExplorer(HWND owner, bool ask = true) {
         WaitForSingleObject(pi.hProcess, 6000);
         CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
     }
+    ReleaseShellHosts();
     Sleep(700);
     ShellExecuteW(nullptr, L"open", L"explorer.exe", nullptr, nullptr, SW_SHOWNORMAL);
 }
@@ -161,6 +163,7 @@ bool ClearThumbnailCache(HWND owner, std::wstring& report) {
     if (CreateProcessW(nullptr, cmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
         WaitForSingleObject(pi.hProcess, 6000); CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
     }
+    ReleaseShellHosts();
     Sleep(900);
 
     std::wstring folder = CacheFolder();

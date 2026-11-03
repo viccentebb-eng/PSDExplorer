@@ -1,3 +1,6 @@
+1.2.1
+- Al instalar o reiniciar Explorer se cierran los procesos prevhost/dllhost que tienen cargada la DLL anterior, para que la vista previa nitida de 1.2.0 se aplique sin cerrar sesion.
+
 PSD Explorer 1.2.0
 
 Miniaturas

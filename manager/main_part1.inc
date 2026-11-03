@@ -22,12 +22,13 @@
 #include "Guids.h"
 #include "PsdCore.h"
 #include "InstallDirs.h"
+#include "ReleaseHosts.h"
 
 namespace fs = std::filesystem;
 
 namespace {
-constexpr wchar_t kAppName[] = L"PSD Explorer 1.2.0";
-constexpr wchar_t kVersion[] = L"1.2.0";
+constexpr wchar_t kAppName[] = L"PSD Explorer 1.2.1";
+constexpr wchar_t kVersion[] = L"1.2.1";
 constexpr int kSidebarW = 232;
 constexpr int kContentW = 810;
 constexpr int kWindowH = 700;
