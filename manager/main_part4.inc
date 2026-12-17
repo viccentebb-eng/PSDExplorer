@@ -52,7 +52,7 @@ void CreatePages(HWND hwnd) {
     for (auto& page : g_pages) page = CreatePage(hwnd);
 
     // ---- Inicio ----
-    PageHeader(0, L"Inicio", L"Miniaturas y vista previa de archivos PSD y PSB en el Explorador de Windows.");
+    PageHeader(0, L"Inicio", L"Miniaturas y vista previa de PSD, PSB y fotos RAW en el Explorador de Windows.");
     AddCard(0, 32, 112, 746, 196);
     g_statusDot = Scaled(56, 138, 18, 18);
     g_statusTitle = MakeLabel(g_pages[0], L"", 88, 130, 660, 32, LabelKind::Big, true);
@@ -124,7 +124,7 @@ void CreatePages(HWND hwnd) {
     MakeButton(g_pages[3], L"Probar miniatura", ID_TEST_THUMB, 186, 202, 190, 42);
     AddCard(3, 32, 264, 746, 400);
     g_inspectText = MakeField(g_pages[3], 56, 284, 698, 360, ID_INSPECT_TEXT, ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL, 0,
-                              L"Elige un PSD o PSB para analizarlo.");
+                              L"Elige un PSD, PSB o RAW para analizarlo.");
     SendMessageW(g_inspectText, WM_SETFONT, reinterpret_cast<WPARAM>(g_fontMono), TRUE);
 
     for (int i = 1; i < 4; ++i) ShowWindow(g_pages[i], SW_HIDE);
@@ -182,7 +182,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     return 0;
                 }
                 case ID_UNINSTALL: {
-                    if (MessageBoxW(hwnd, L"¿Quito la integración de PSD y PSB para este usuario?", kAppName, MB_ICONQUESTION | MB_YESNO) == IDYES) {
+                    if (MessageBoxW(hwnd, L"¿Quito la integración de PSD, PSB y RAW para este usuario?", kAppName, MB_ICONQUESTION | MB_YESNO) == IDYES) {
                         std::wstring err;
                         if (!UninstallIntegration(err) && !err.empty()) MessageBoxW(hwnd, err.c_str(), kAppName, MB_ICONERROR);
                         UpdateHomeStatus();
@@ -235,7 +235,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             size_t total = static_cast<size_t>(wp);
             g_totalFiles = total;
             SendMessageW(g_progress, PBM_SETRANGE32, 0, static_cast<LPARAM>(std::max<size_t>(1, total)));
-            std::wstring s = total ? (L"Encontré " + std::to_wstring(total) + L" archivos. Generando…") : L"No encontré archivos PSD ni PSB.";
+            std::wstring s = total ? (L"Encontré " + std::to_wstring(total) + L" archivos. Generando…") : L"No encontré archivos PSD, PSB ni RAW.";
             SetWindowTextW(g_progressText, s.c_str()); return 0;
         }
         case WM_APP_PROGRESS_ITEM: {

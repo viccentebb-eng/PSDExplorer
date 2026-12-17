@@ -25,11 +25,11 @@ void StartPrewarm() {
     if (g_worker.joinable()) g_worker.join();
     g_cancel = false;
     g_totalFiles = 0; g_failedFiles = 0;
-    SetTrayState(L"PSD Explorer - Buscando PSD/PSB...");
+    SetTrayState(L"PSD Explorer - Buscando archivos...");
     EnableWindow(g_generate, FALSE); EnableWindow(g_cancelBtn, TRUE);
     SendMessageW(g_log, LB_RESETCONTENT, 0, 0);
     SendMessageW(g_progress, PBM_SETPOS, 0, 0);
-    SetWindowTextW(g_progressText, L"Buscando archivos PSD/PSB...");
+    SetWindowTextW(g_progressText, L"Buscando archivos PSD, PSB y RAW...");
 
     g_worker = std::thread([folder, recursive, edge]() {
         HRESULT workerCo = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -106,13 +106,31 @@ std::wstring Utf8ToWide(const std::string& s) {
     std::wstring w(n, L'\0'); MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), w.data(), n); return w;
 }
 
+std::wstring RawReport(const std::wstring& path, uint64_t bytes, const psdx::RawInfo& raw) {
+    std::wostringstream os;
+    os << fs::path(path).filename().wstring() << L"\r\n\r\n"
+       << L"Formato: foto RAW de cámara\r\n"
+       << L"Cámara: " << (raw.model.empty() ? L"(sin dato)" : Utf8ToWide(raw.model)) << L"\r\n"
+       << L"Tamaño del archivo: " << FormatBytes(bytes) << L"\r\n"
+       << L"Orientación EXIF: " << raw.orientation << L"\r\n\r\n";
+    for (const auto& p : raw.previews)
+        os << L"JPEG de la cámara: " << p.width << L" × " << p.height << L" px (" << FormatBytes(p.length) << L")\r\n";
+    os << (raw.previews.empty()
+        ? L"Diagnóstico: el archivo no trae ningún JPEG adentro, así que no hay de dónde sacar la miniatura."
+        : L"\r\nDiagnóstico: COMPATIBLE. La miniatura sale del JPEG que guardó la cámara.");
+    return os.str();
+}
+
 void InspectSelectedFile() {
     wchar_t buf[32768]{};
     GetWindowTextW(g_fileEdit, buf, static_cast<int>(std::size(buf)));
     std::wstring path = buf;
-    if (!FileExists(path)) { MessageBoxW(g_main, L"Selecciona un PSD/PSB válido.", kAppName, MB_ICONINFORMATION); return; }
+    if (!FileExists(path)) { MessageBoxW(g_main, L"Selecciona un PSD, PSB o RAW válido.", kAppName, MB_ICONINFORMATION); return; }
     FileByteStream stream(path);
     if (!stream.valid()) { SetWindowTextW(g_inspectText, L"No se pudo abrir el archivo."); return; }
+    const psdx::RawInfo raw = psdx::InspectRaw(stream);
+    if (raw.tiff) { SetWindowTextW(g_inspectText, RawReport(path, stream.size(), raw).c_str()); return; }
+    stream.seek(0);
     auto r = psdx::Inspect(stream);
     if (r.status != psdx::DecodeStatus::Ok) {
         std::wstring msg = L"Archivo no reconocido o no compatible.\r\n\r\nEstado: " + Utf8ToWide(psdx::StatusText(r.status)) +

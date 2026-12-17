@@ -44,7 +44,7 @@ HRESULT ThumbnailProvider::GetThumbnail(UINT cx, HBITMAP* phbmp, WTS_ALPHATYPE* 
     if (!adapter.valid()) return E_FAIL;
 
     bool alpha = false;
-    HRESULT hr = RenderPsdToHBitmap(adapter, cx, phbmp, &alpha);
+    HRESULT hr = RenderFileToHBitmap(adapter, cx, phbmp, &alpha);
     if (FAILED(hr)) return hr;
     *pdwAlpha = alpha ? WTSAT_ARGB : WTSAT_RGB;
     return S_OK;

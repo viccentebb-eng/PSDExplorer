@@ -21,14 +21,16 @@
 #include <set>
 #include "Guids.h"
 #include "PsdCore.h"
+#include "RawPreview.h"
 #include "InstallDirs.h"
 #include "ReleaseHosts.h"
 
 namespace fs = std::filesystem;
 
 namespace {
-constexpr wchar_t kAppName[] = L"PSD Explorer 1.2.1";
-constexpr wchar_t kVersion[] = L"1.2.1";
+constexpr wchar_t kAppName[] = L"PSD Explorer 1.3.0";
+constexpr wchar_t kVersion[] = L"1.3.0";
+constexpr const wchar_t* kRawExts[] = {L".arw", L".nef", L".cr2", L".dng"};
 constexpr int kSidebarW = 232;
 constexpr int kContentW = 810;
 constexpr int kWindowH = 700;
@@ -244,6 +246,12 @@ std::wstring EffectiveProgId(const wchar_t* ext) {
     return GetRegString(HKEY_CLASSES_ROOT, ext, nullptr);
 }
 
+// RAW files are registered by extension only. Their ProgID usually belongs to an app shared by
+// many formats (Windows Photos), so writing there would take over files that aren't ours.
+bool IsRawExt(const std::wstring& ext) {
+    return std::find(std::begin(kRawExts), std::end(kRawExts), ext) != std::end(kRawExts);
+}
+
 void AssociateExt(const wchar_t* ext) {
     std::wstring base = Classes(ext);
     SetRegString(HKEY_CURRENT_USER, base + L"\\ShellEx\\" + Shell_ThumbnailProviderGuid, nullptr, CLSID_PSDExplorerThumbnail_Str);
@@ -252,6 +260,7 @@ void AssociateExt(const wchar_t* ext) {
     SetRegString(HKEY_CURRENT_USER, sys + L"\\ShellEx\\" + Shell_ThumbnailProviderGuid, nullptr, CLSID_PSDExplorerThumbnail_Str);
     SetRegString(HKEY_CURRENT_USER, sys + L"\\ShellEx\\" + Shell_PreviewHandlerGuid, nullptr, CLSID_PSDExplorerPreview_Str);
 
+    if (IsRawExt(ext)) return;
     std::wstring progId = EffectiveProgId(ext);
     if (!progId.empty()) {
         std::wstring prog = Classes(progId);
@@ -272,6 +281,7 @@ void UnassociateExt(const wchar_t* ext) {
     DeleteTree(HKEY_CURRENT_USER, sys + L"\\ShellEx\\" + Shell_ThumbnailProviderGuid);
     DeleteTree(HKEY_CURRENT_USER, sys + L"\\ShellEx\\" + Shell_PreviewHandlerGuid);
 
+    if (IsRawExt(ext)) return;
     const wchar_t* valueName = std::wstring(ext) == L".psd" ? L"PsdProgId" : L"PsbProgId";
     std::wstring storedProgId = GetRegString(HKEY_CURRENT_USER, L"Software\\PSDExplorer", valueName);
     std::wstring currentProgId = EffectiveProgId(ext);

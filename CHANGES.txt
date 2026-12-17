@@ -1,3 +1,8 @@
+1.3.0
+- Nuevo: miniaturas y vista previa de fotos RAW de cámara: ARW (Sony), NEF (Nikon), CR2 (Canon) y DNG. La imagen sale del JPEG que la cámara guarda dentro del archivo, ya derecha según la orientación.
+- Diagnóstico, Precargar carpeta y el selector de archivos también aceptan RAW.
+- El instalador avisa cuando lo instalado es otra versión; antes decía "Todo funcionando" aunque faltara actualizar.
+
 1.2.1
 - Al instalar o reiniciar Explorer se cierran los procesos prevhost/dllhost que tienen cargada la DLL anterior, para que la vista previa nitida de 1.2.0 se aplique sin cerrar sesion.
 

@@ -1,6 +1,11 @@
-# PSD Explorer 1.2.1
+# PSD Explorer 1.3.0
 
-Extensión de Windows Explorer para miniaturas y vista previa de archivos Adobe Photoshop **PSD / PSB**.
+Extensión de Windows Explorer para miniaturas y vista previa de archivos Adobe Photoshop **PSD / PSB** y fotos RAW de cámara (**ARW, NEF, CR2, DNG**).
+
+## Novedades de 1.3.0
+
+- **Fotos RAW: ARW, NEF, CR2 y DNG.** Se muestra el JPEG que la cámara guarda dentro del archivo, derecho según su orientación. No se revela el sensor, así que es inmediato.
+- El instalador avisa cuando falta actualizar.
 
 ## Novedades de 1.2.1
 
@@ -34,7 +39,7 @@ BUILD_WINDOWS.cmd
 Al terminar crea:
 
 ```text
-PSDExplorer-1.2.1-win-x64.zip
+PSDExplorer-1.3.0-win-x64.zip
 ```
 
 ## Flujo con GitHub (recomendado)
@@ -53,7 +58,7 @@ Ejecuta `PSDExplorerSetup.exe` y usa **Instalar / Reparar**. Esta versión:
 
 1. copia la DLL a `%LOCALAPPDATA%\PSDExplorer\<versión>-<huella>\`;
 2. verifica que la copia sea idéntica;
-3. registra los CLSID y asociaciones PSD/PSB;
+3. registra los CLSID y asociaciones PSD/PSB y RAW (ARW, NEF, CR2, DNG);
 4. intenta activar el proveedor COM de inmediato;
 5. si falla, muestra el HRESULT en vez de reportar falsamente que todo está bien.
 
@@ -75,6 +80,7 @@ Esto separa problemas de registro, decoder y asociación/caché.
 - Composite RAW: sí.
 - RLE / PackBits: sí para PSD y PSB.
 - ZIP / ZIP Prediction: sí (decoder propio, sin dependencias).
+- RAW de cámara basados en TIFF (ARW, NEF, CR2, DNG): sí, con el JPEG incrustado. CR3 lo resuelve Windows.
 - Fallback: 8/16 bits; Gray, RGB y CMYK. Sin gestión de color (ICC) ni Lab / Indexado / Duotono todavía.
 
 ## Caché

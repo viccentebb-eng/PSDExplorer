@@ -203,7 +203,7 @@ void DrawSidebar(HDC dc, const RECT& client) {
     RECT t2{S(76), S(50), S(kSidebarW - 8), S(68)};
     DrawTextW(dc, (std::wstring(L"Versión ") + kVersion).c_str(), -1, &t2, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
     RECT foot{S(24), client.bottom - S(78), S(kSidebarW - 20), client.bottom - S(20)};
-    DrawTextW(dc, L"Miniaturas y vista previa de tus archivos PSD y PSB en el Explorador de Windows.", -1, &foot,
+    DrawTextW(dc, L"Miniaturas y vista previa de tus PSD, PSB y fotos RAW en el Explorador de Windows.", -1, &foot,
               DT_LEFT | DT_WORDBREAK);
     SelectObject(dc, of);
 }

@@ -110,7 +110,7 @@ HRESULT PreviewHandler::RenderBitmap() {
 
     ComStreamAdapter adapter(stream_);
     if (!adapter.valid()) return E_FAIL;
-    return RenderPsdToHBitmap(adapter, edge, &bitmap_);
+    return RenderFileToHBitmap(adapter, edge, &bitmap_);
 }
 
 HRESULT PreviewHandler::DoPreview() {

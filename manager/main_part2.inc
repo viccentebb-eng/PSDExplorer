@@ -40,6 +40,7 @@ bool InstallIntegration(std::wstring& error) {
 
     AssociateExt(L".psd");
     AssociateExt(L".psb");
+    for (const wchar_t* ext : kRawExts) AssociateExt(ext);
     SetRegString(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\PreviewHandlers",
                  CLSID_PSDExplorerPreview_Str, L"PSD Explorer Preview Handler");
     SetRegString(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Shell Extensions\\Approved",
@@ -65,6 +66,7 @@ bool UninstallIntegration(std::wstring& error) {
     std::wstring thumbKey = Classes(std::wstring(L"CLSID\\") + CLSID_PSDExplorerThumbnail_Str + L"\\InprocServer32");
     std::wstring installedDll = GetRegString(HKEY_CURRENT_USER, thumbKey, nullptr);
     UnassociateExt(L".psd"); UnassociateExt(L".psb");
+    for (const wchar_t* ext : kRawExts) UnassociateExt(ext);
     DeleteValueSafe(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\PreviewHandlers", CLSID_PSDExplorerPreview_Str);
     DeleteValueSafe(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Shell Extensions\\Approved", CLSID_PSDExplorerThumbnail_Str);
     DeleteValueSafe(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Shell Extensions\\Approved", CLSID_PSDExplorerPreview_Str);
@@ -237,6 +239,9 @@ std::wstring VerifyIntegrationReport() {
     };
     os << L"Asociación PSD: " << (assoc(L".psd") ? L"OK" : L"ERROR") << L"\r\n";
     os << L"Asociación PSB: " << (assoc(L".psb") ? L"OK" : L"ERROR") << L"\r\n";
+    bool rawOk = true;
+    for (const wchar_t* ext : kRawExts) rawOk = assoc(ext) && rawOk;
+    os << L"Asociación RAW (ARW, NEF, CR2, DNG): " << (rawOk ? L"OK" : L"ERROR") << L"\r\n";
     std::wstring psdProg = EffectiveProgId(L".psd");
     std::wstring psbProg = EffectiveProgId(L".psb");
     os << L"ProgID efectivo PSD: " << (psdProg.empty() ? L"(sin detectar)" : psdProg) << L"\r\n";
@@ -248,7 +253,7 @@ std::wstring VerifyIntegrationReport() {
     } else if (FAILED(comHr)) {
         os << L"\r\nDiagnóstico: la clase está registrada, pero la activación COM falló. El HRESULT permite distinguir "
               L"registro, carga de DLL o dependencias.";
-    } else if (!assoc(L".psd") || !assoc(L".psb")) {
+    } else if (!assoc(L".psd") || !assoc(L".psb") || !rawOk) {
         os << L"\r\nDiagnóstico: la DLL se activa, pero falta una asociación de archivo. Instalar / Reparar la volverá a escribir.";
     } else {
         os << L"\r\nDiagnóstico: registro y activación COM correctos.";
@@ -265,14 +270,20 @@ void UpdateHomeStatus() {
     if (!installed) {
         g_statusState = 0;
         title = L"Todavía no está instalado";
-        os << L"Pulsa Instalar / reparar para que Windows muestre las miniaturas de tus PSD y PSB.\r\n"
+        os << L"Pulsa Instalar / reparar para que Windows muestre las miniaturas de tus PSD, PSB y fotos RAW.\r\n"
            << L"Se instala solo para tu usuario y no cambia con qué programa abres los archivos.";
     } else {
         HRESULT comHr = VerifyComActivation();
-        if (SUCCEEDED(comHr)) {
+        const std::wstring version = GetRegString(HKEY_CURRENT_USER, L"Software\\PSDExplorer", L"Version");
+        if (SUCCEEDED(comHr) && version != kVersion) {
+            g_statusState = 2;
+            title = L"Falta instalar esta versión";
+            os << L"Tienes instalada la " << (version.empty() ? L"anterior" : version) << L" y este instalador es la " << kVersion << L".\r\n"
+               << L"Pulsa Instalar / reparar para actualizar.";
+        } else if (SUCCEEDED(comHr)) {
             g_statusState = 1;
             title = L"Todo funcionando";
-            os << L"PSD y PSB registrados para miniaturas y vista previa.\r\n"
+            os << L"PSD, PSB y RAW (ARW, NEF, CR2, DNG) registrados para miniaturas y vista previa.\r\n"
                << L"Windows puede cargar el proveedor sin problemas.\r\n\r\n"
                << L"Instalado en: " << path;
         } else {
@@ -294,7 +305,7 @@ std::wstring PickFolder(HWND owner) {
     if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) {
         FILEOPENDIALOGOPTIONS opts{};
         if (SUCCEEDED(dlg->GetOptions(&opts))) dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
-        dlg->SetTitle(L"Selecciona la carpeta con PSD / PSB");
+        dlg->SetTitle(L"Selecciona la carpeta con PSD, PSB o RAW");
         if (SUCCEEDED(dlg->Show(owner))) {
             IShellItem* item = nullptr;
             if (SUCCEEDED(dlg->GetResult(&item))) {
@@ -312,9 +323,9 @@ std::wstring PickPsdFile(HWND owner) {
     IFileOpenDialog* dlg = nullptr;
     std::wstring out;
     if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) {
-        COMDLG_FILTERSPEC specs[] = {{L"Photoshop PSD / PSB", L"*.psd;*.psb"}, {L"Todos los archivos", L"*.*"}};
+        COMDLG_FILTERSPEC specs[] = {{L"PSD, PSB y fotos RAW", L"*.psd;*.psb;*.arw;*.nef;*.cr2;*.dng"}, {L"Todos los archivos", L"*.*"}};
         dlg->SetFileTypes(static_cast<UINT>(std::size(specs)), specs);
-        dlg->SetTitle(L"Selecciona un PSD o PSB");
+        dlg->SetTitle(L"Selecciona un PSD, PSB o RAW");
         FILEOPENDIALOGOPTIONS opts{};
         if (SUCCEEDED(dlg->GetOptions(&opts))) dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);
         if (SUCCEEDED(dlg->Show(owner))) {
@@ -330,10 +341,10 @@ std::wstring PickPsdFile(HWND owner) {
     return out;
 }
 
-bool IsPsdLike(const fs::path& p) {
+bool IsSupportedFile(const fs::path& p) {
     std::wstring ext = p.extension().wstring();
     std::transform(ext.begin(), ext.end(), ext.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
-    return ext == L".psd" || ext == L".psb";
+    return ext == L".psd" || ext == L".psb" || IsRawExt(ext);
 }
 
 std::vector<std::wstring> EnumerateFiles(const std::wstring& folder, bool recursive) {
@@ -343,13 +354,13 @@ std::vector<std::wstring> EnumerateFiles(const std::wstring& folder, bool recurs
         fs::recursive_directory_iterator it(folder, fs::directory_options::skip_permission_denied, ec), end;
         for (; it != end; it.increment(ec)) {
             if (ec) { ec.clear(); continue; }
-            if (it->is_regular_file(ec) && !ec && IsPsdLike(it->path())) files.push_back(it->path().wstring());
+            if (it->is_regular_file(ec) && !ec && IsSupportedFile(it->path())) files.push_back(it->path().wstring());
         }
     } else {
         fs::directory_iterator it(folder, fs::directory_options::skip_permission_denied, ec), end;
         for (; it != end; it.increment(ec)) {
             if (ec) { ec.clear(); continue; }
-            if (it->is_regular_file(ec) && !ec && IsPsdLike(it->path())) files.push_back(it->path().wstring());
+            if (it->is_regular_file(ec) && !ec && IsSupportedFile(it->path())) files.push_back(it->path().wstring());
         }
     }
     return files;

@@ -1,4 +1,5 @@
 #include "WicUtil.h"
+#include "RawPreview.h"
 #include <wincodec.h>
 #include <objidl.h>
 #include <algorithm>
@@ -54,7 +55,7 @@ HRESULT ImageToHBitmap(const psdx::ImageBGRA& image, HBITMAP* bitmap) {
 }
 
 HRESULT DecodeJpegToHBitmap(const std::vector<uint8_t>& jpeg, UINT maxEdge, HBITMAP* bitmap,
-                            UINT* outWidth, UINT* outHeight) {
+                            uint16_t orientation) {
     if (bitmap) *bitmap = nullptr;
     if (!bitmap || jpeg.empty()) return E_INVALIDARG;
     if (maxEdge == 0) maxEdge = 256;
@@ -118,14 +119,14 @@ HRESULT DecodeJpegToHBitmap(const std::vector<uint8_t>& jpeg, UINT maxEdge, HBIT
                                    WICBitmapPaletteTypeCustom);
         if (FAILED(hr)) break;
         const UINT stride = dw * 4;
-        std::vector<uint8_t> pixels(size_t(stride) * dh);
-        hr = converter->CopyPixels(nullptr, stride, static_cast<UINT>(pixels.size()), pixels.data());
+        psdx::ImageBGRA image;
+        image.width = dw;
+        image.height = dh;
+        image.pixels.resize(size_t(stride) * dh);
+        hr = converter->CopyPixels(nullptr, stride, static_cast<UINT>(image.pixels.size()), image.pixels.data());
         if (FAILED(hr)) break;
-        hr = PixelsToDib(pixels.data(), dw, dh, stride, bitmap);
-        if (SUCCEEDED(hr)) {
-            if (outWidth) *outWidth = dw;
-            if (outHeight) *outHeight = dh;
-        }
+        psdx::ApplyOrientation(image, orientation);
+        hr = ImageToHBitmap(image, bitmap);
     } while(false);
 
     SafeRelease(converter); SafeRelease(source); SafeRelease(scaler); SafeRelease(frame);
@@ -158,4 +159,17 @@ HRESULT RenderPsdToHBitmap(psdx::ByteStream& stream, UINT edge, HBITMAP* bitmap,
     }
     if (haveJpeg && SUCCEEDED(DecodeJpegToHBitmap(jpeg, edge, bitmap))) return S_OK;
     return E_FAIL;
+}
+
+HRESULT RenderFileToHBitmap(psdx::ByteStream& stream, UINT edge, HBITMAP* bitmap, bool* hasAlpha) {
+    if (!bitmap) return E_POINTER;
+    const psdx::RawInfo raw = psdx::InspectRaw(stream);
+    if (!raw.tiff) return stream.seek(0) ? RenderPsdToHBitmap(stream, edge, bitmap, hasAlpha) : E_FAIL;
+
+    *bitmap = nullptr;
+    if (hasAlpha) *hasAlpha = false;
+    const psdx::RawPreview* preview = psdx::ChooseRawPreview(raw, edge);
+    std::vector<uint8_t> jpeg;
+    if (!preview || !psdx::ReadRawPreview(stream, *preview, jpeg)) return E_FAIL;
+    return DecodeJpegToHBitmap(jpeg, edge, bitmap, raw.orientation);
 }

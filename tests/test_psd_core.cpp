@@ -1,6 +1,7 @@
 // Tests rely on assert(); keep it active in Release builds too.
 #undef NDEBUG
 #include "PsdCore.h"
+#include "RawPreview.h"
 #include <cassert>
 #include <cstdint>
 #include <iostream>
@@ -60,6 +61,46 @@ static bool decode(const std::vector<uint8_t>& v, uint32_t edge, psdx::ImageBGRA
   return psdx::DecodeCompositeThumbnail(s, edge, img, &d) == psdx::DecodeStatus::Ok;
 }
 
+static void le16(std::vector<uint8_t>& v, uint32_t x){v.push_back(static_cast<uint8_t>(x));v.push_back(static_cast<uint8_t>(x>>8));}
+static void le32(std::vector<uint8_t>& v, uint32_t x){le16(v,x);le16(v,x>>16);}
+static void entry(std::vector<uint8_t>& v, uint16_t tag, uint16_t type, uint32_t value){le16(v,tag);le16(v,type);le32(v,1);le32(v,value);}
+// Only the markers the reader looks at: SOI, APP0, SOFn.
+static std::vector<uint8_t> tiny_jpeg(uint8_t sof, uint16_t w, uint16_t h, uint8_t bits = 8){
+  std::vector<uint8_t> v{0xFF,0xD8,0xFF,0xE0,0,4,0,0,0xFF,sof,0,11,bits}; be16(v,h); be16(v,w); v.insert(v.end(),{1,1,0x11,0}); return v;
+}
+// IFD0 (orientation 8, 1616 px preview) -> SubIFD (lossless sensor data) and next IFD (160 px thumbnail, next = itself).
+static std::vector<uint8_t> tiff_raw(){
+  const auto big=tiny_jpeg(0xC0,1616,1080), sensor=tiny_jpeg(0xC3,6048,4024,14), small=tiny_jpeg(0xC0,160,120);
+  const uint32_t ifd0=8, sub=ifd0+2+4*12+4, ifd1=sub+2+3*12+4, data=ifd1+2+2*12+4, n=static_cast<uint32_t>(big.size());
+  std::vector<uint8_t> v{'I','I',42,0}; le32(v,ifd0);
+  le16(v,4); entry(v,0x0112,3,8); entry(v,0x014A,4,sub); entry(v,0x0201,4,data); entry(v,0x0202,4,n); le32(v,ifd1);
+  le16(v,3); entry(v,0x0103,3,7); entry(v,0x0111,4,data+n); entry(v,0x0117,4,n); le32(v,0);
+  le16(v,2); entry(v,0x0201,4,data+2*n); entry(v,0x0202,4,n); le32(v,ifd1);
+  v.insert(v.end(),big.begin(),big.end()); v.insert(v.end(),sensor.begin(),sensor.end()); v.insert(v.end(),small.begin(),small.end());
+  return v;
+}
+
+static void raw_tests(){
+  const auto v=tiff_raw(); psdx::MemoryStream s(v.data(),v.size());
+  const auto info=psdx::InspectRaw(s);
+  assert(info.tiff&&info.orientation==8&&info.previews.size()==2);
+  assert(psdx::ChooseRawPreview(info,96)->width==1616);   // never the blurry 160 px one when there is a better one
+  assert(psdx::ChooseRawPreview(info,4000)->width==1616); // largest when none covers the size
+  std::vector<uint8_t> jpeg; assert(psdx::ReadRawPreview(s,info.previews[0],jpeg)&&jpeg[0]==0xFF&&jpeg[1]==0xD8);
+  assert(!psdx::ChooseRawPreview(psdx::RawInfo{},256));
+
+  for(size_t cut=0;cut<v.size();++cut){psdx::MemoryStream t(v.data(),cut); psdx::InspectRaw(t);}
+  for(size_t i=4;i<v.size();++i){auto bad=v; bad[i]=0xFF; psdx::MemoryStream t(bad.data(),bad.size()); psdx::InspectRaw(t);}
+  const auto psd=raw_rgb(); psdx::MemoryStream p(psd.data(),psd.size()); assert(!psdx::InspectRaw(p).tiff);
+
+  // 2x1 image [A B]
+  auto turned=[](uint16_t o){psdx::ImageBGRA i; i.width=2; i.height=1; i.pixels={'A',0,0,0,'B',0,0,0}; psdx::ApplyOrientation(i,o); return i;};
+  auto r=turned(6); assert(r.width==1&&r.height==2&&r.pixels[0]=='A'&&r.pixels[4]=='B'); // 90 clockwise
+  r=turned(8); assert(r.width==1&&r.height==2&&r.pixels[0]=='B'&&r.pixels[4]=='A');
+  r=turned(3); assert(r.width==2&&r.pixels[0]=='B'&&r.pixels[4]=='A');
+  r=turned(1); assert(r.width==2&&r.pixels[0]=='A');
+}
+
 int main(){
   {
     auto v=raw_rgb(); psdx::MemoryStream s(v.data(),v.size()); psdx::ImageBGRA img; std::string d;
@@ -86,5 +127,6 @@ int main(){
     auto v=with_thumb(); psdx::MemoryStream s(v.data(),v.size()); std::vector<uint8_t> jpg; uint32_t w=0,h=0; std::string d;
     auto st=psdx::ExtractEmbeddedJpeg(s,jpg,w,h,&d); assert(st==psdx::DecodeStatus::Ok); assert(w==64&&h==32&&jpg.size()==4&&jpg[0]==0xFF&&jpg[1]==0xD8);
   }
+  raw_tests();
   std::cout << "PSD/PSB core tests: OK\n";
 }

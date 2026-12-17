@@ -8,7 +8,7 @@
 
 namespace {
 
-constexpr wchar_t kShellVersion[] = L"1.2.1";
+constexpr wchar_t kShellVersion[] = L"1.3.0";
 
 LONG SetString(HKEY root, const std::wstring& subkey, const wchar_t* valueName, const std::wstring& value) {
     HKEY key{};

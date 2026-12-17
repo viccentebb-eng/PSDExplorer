@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(PSDExplorer VERSION 1.2.1 LANGUAGES CXX)
+project(PSDExplorer VERSION 1.3.0 LANGUAGES CXX)
 if(WIN32)
   enable_language(RC)
 endif()
@@ -14,7 +14,7 @@ if(MSVC)
   set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
-add_library(psdcore STATIC src/PsdCore.cpp)
+add_library(psdcore STATIC src/PsdCore.cpp src/RawPreview.cpp)
 target_include_directories(psdcore PUBLIC src)
 
 option(PSD_EXPLORER_BUILD_TESTS "Build core tests" ON)
